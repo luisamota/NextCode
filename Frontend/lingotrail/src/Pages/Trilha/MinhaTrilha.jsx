@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 
 /* ---------- Dados de exemplo (troque pelos dados da sua API) ---------- */
-const DEMO_USER = { name: "Marina" };
+const DEMO_USER = { id: 1, name: "Marina" };
 const DEMO_STATS = { progresso: 32, sequencia: 7, conquistas: 12, vidas: 25 };
 // status: "andamento" | "bloqueada" — icone: "code" | "python" | "db"
 const DEMO_TRILHAS = [
@@ -10,10 +10,25 @@ const DEMO_TRILHAS = [
   { id: "bd", titulo: "Banco de Dados", descricao: "Aprenda a trabalhar com bancos de dados e SQL.", progresso: 0, status: "bloqueada", icone: "db" },
 ];
 
-/* Troque por uma chamada real ao seu assistente (deve devolver o texto da resposta). */
-const demoAssistant = async () => {
-  await new Promise((r) => setTimeout(r, 800));
-  return "Esta é uma resposta de exemplo. Conecte a sua API na prop onAskAssistant.";
+/* Conexão real com o back-end Python (Flask + Antigravity + MySQL) */
+const conectarAssistente = async (texto, usuarioId = 1) => {
+  const response = await fetch("http://localhost:5000/chat", {
+    method: "POST",
+    headers: {
+      "Content-Type": "application/json",
+    },
+    body: JSON.stringify({
+      pergunta: texto,
+      usuario_id: usuarioId,
+    }),
+  });
+
+  if (!response.ok) {
+    throw new Error("Erro na resposta do servidor");
+  }
+
+  const dados = await response.json();
+  return dados.resposta;
 };
 
 const NAV = [
@@ -134,11 +149,11 @@ export default function MinhaTrilha({
   user = DEMO_USER,
   stats = DEMO_STATS,
   trilhas = DEMO_TRILHAS,
-  onNavigate,                      // (idDoMenu) => void
-  onContinue,                      // (trilha) => void
-  onUnlock,                        // (trilha) => void
-  onDetails,                       // (trilha) => void
-  onAskAssistant = demoAssistant,  // (texto) => Promise<string>
+  onNavigate,
+  onContinue,
+  onUnlock,
+  onDetails,
+  onAskAssistant = (texto) => conectarAssistente(texto, user.id ?? 1),
 }) {
   const [filtro, setFiltro] = useState("todas");
   const [chatOpen, setChatOpen] = useState(
