@@ -81,7 +81,7 @@ CREATE TABLE EXERCICIO (
     dificuldade VARCHAR(20) NOT NULL,
 
     FOREIGN KEY (ID_conteudo)
-        REFERENCES CONTEUDO(id_conteudo)
+        REFERENCES CONTEUDO(ID_conteudo)
 );
 
 CREATE TABLE TENTATIVA (
