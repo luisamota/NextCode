@@ -1,5 +1,7 @@
 import { useState } from "react";
+import { useNavigate } from "react-router-dom";
 import { AuthShell, GoogleAuth, Field, UserIcon, MailIcon, LockIcon, EyeIcon, ArrowIcon } from "./AuthKit";
+import { signUp, signIn } from "./auth-client";
 
 /* ---------- Validação ---------- */
 const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/;
@@ -17,18 +19,18 @@ function validate({ name, email, password, confirm }) {
   return errors;
 }
 
-/* Troque pela chamada real à sua API (ela deve lançar um Error se o cadastro falhar). */
-const demoSignup = async ({ email }) => {
-  await new Promise((r) => setTimeout(r, 900));
-  console.log("Cadastro enviado para:", email);
-};
+/* Traduz os códigos de erro mais comuns do Better Auth */
+function traduzirErroAuth(error) {
+  if (!error) return "Não foi possível criar a conta. Tente novamente.";
+  if (error.code === "USER_ALREADY_EXISTS") return "Este e-mail já está cadastrado.";
+  if (error.code === "INVALID_EMAIL") return "O formato do e-mail é inválido.";
+  if (error.code === "PASSWORD_TOO_SHORT") return `A senha precisa ter pelo menos ${MIN_PASSWORD} caracteres.`;
+  return error.message || "Não foi possível criar a conta. Tente novamente.";
+}
 
 /* ---------- Tela de cadastro ---------- */
-export default function Cadastro({
-  onSubmit = demoSignup,  // ({ name, email, password }) => Promise
-  onGoogleSignup,         // () => Promise
-  onLogin,                // () => void (ex.: navigate("/login"))
-}) {
+export default function Cadastro() {
+  const navigate = useNavigate();
   const [values, setValues] = useState({ name: "", email: "", password: "", confirm: "" });
   const [touched, setTouched] = useState({});
   const [showPassword, setShowPassword] = useState(false);
@@ -62,9 +64,33 @@ export default function Cadastro({
     e.preventDefault();
     setTouched({ name: true, email: true, password: true, confirm: true });
     if (Object.keys(errors).length) return;
-    run(() =>
-      onSubmit({ name: values.name.trim(), email: values.email.trim(), password: values.password })
-    );
+
+    run(async () => {
+      const { error } = await signUp.email({
+        name: values.name.trim(),
+        email: values.email.trim(),
+        password: values.password,
+      });
+
+      if (error) {
+        throw new Error(traduzirErroAuth(error));
+      }
+
+      navigate("/dashboard"); // Rota de destino após criar a conta
+    });
+  };
+
+  const handleGoogleSignup = () => {
+    run(async () => {
+      const { error } = await signIn.social({
+        provider: "google",
+        callbackURL: `${window.location.origin}/dashboard`, // Volta dinamicamente para o seu domínio + /dashboard
+      });
+
+      if (error) {
+        throw new Error(error.message || "Erro ao conectar com o Google.");
+      }
+    });
   };
 
   const passwordType = showPassword ? "text" : "password";
@@ -75,7 +101,7 @@ export default function Cadastro({
       title={<>Comece <span>sua</span> jornada!</>}
       subtitle="Crie sua conta e comece a aprender."
     >
-      <GoogleAuth onClick={() => run(async () => onGoogleSignup?.())} disabled={loading} />
+      <GoogleAuth onClick={handleGoogleSignup} disabled={loading} />
 
       <form onSubmit={handleSubmit} noValidate>
         {formError && <p className="lt-alert" role="alert">{formError}</p>}
@@ -165,7 +191,11 @@ export default function Cadastro({
 
       <p className="lt-footer">
         Já tem uma conta?{" "}
-        <button type="button" className="lt-link lt-link--inline" onClick={onLogin}>
+        <button
+          type="button"
+          className="lt-link lt-link--inline"
+          onClick={() => navigate("/login")}
+        >
           Fazer login
         </button>
       </p>

@@ -1,3 +1,5 @@
+import { useState } from "react";
+import { signIn } from "./auth-client";
 /* ---------- Ícones (SVG inline, sem dependências) ---------- */
 const stroke = {
   fill: "none",
@@ -68,6 +70,13 @@ export const RobotLogo = () => (
   </svg>
 );
 
+export const UserIcon = () => (
+  <svg viewBox="0 0 24 24" width="22" height="22" aria-hidden="true">
+    <circle cx="12" cy="8" r="4.2" fill="currentColor" />
+    <path d="M4 20.5C4 16.5 7.6 14 12 14s8 2.5 8 6.5c0 .8-.6 1.5-1.5 1.5h-13c-.9 0-1.5-.7-1.5-1.5Z" fill="currentColor" />
+  </svg>
+);
+
 /* ---------- Campo de formulário ---------- */
 export function Field({ id, label, icon, error, trailing, ...inputProps }) {
   return (
@@ -88,13 +97,6 @@ export function Field({ id, label, icon, error, trailing, ...inputProps }) {
     </div>
   );
 }
-
-export const UserIcon = () => (
-  <svg viewBox="0 0 24 24" width="22" height="22" aria-hidden="true">
-    <circle cx="12" cy="8" r="4.2" fill="currentColor" />
-    <path d="M4 20.5C4 16.5 7.6 14 12 14s8 2.5 8 6.5c0 .8-.6 1.5-1.5 1.5h-13c-.9 0-1.5-.7-1.5-1.5Z" fill="currentColor" />
-  </svg>
-);
 
 /* ---------- Casca das telas de autenticação (fundo + card + cabeçalho) ---------- */
 export function AuthShell({ titleId, title, subtitle, children }) {
@@ -124,13 +126,61 @@ export function AuthShell({ titleId, title, subtitle, children }) {
   );
 }
 
-/* Botão "Continuar com Google" + divisor "OU" */
-export function GoogleAuth({ onClick, disabled }) {
+/* ---------- Botão Google conectado diretamente ao Better Auth ---------- */
+export function GoogleAuth({
+  onClick,
+  disabled,
+  callbackPath = "/dashboard",
+  onError,
+}) {
+  const [googleLoading, setGoogleLoading] = useState(false);
+
+  const handleGoogleAuth = async () => {
+    // Se o componente pai passar um onClick customizado, executa ele
+    if (onClick) {
+      return onClick();
+    }
+
+    // Caso contrário, usa diretamente o Better Auth
+    setGoogleLoading(true);
+    try {
+      const { error } = await signIn.social({
+        provider: "google",
+        callbackURL: `${window.location.origin}${callbackPath}`,
+      });
+
+      if (error) {
+        onError?.(error.message || "Não foi possível entrar com o Google.");
+      }
+    } catch (err) {
+      onError?.(err?.message || "Erro ao conectar com o Google.");
+    } finally {
+      setGoogleLoading(false);
+    }
+  };
+
+  const isBusy = disabled || googleLoading;
+
   return (
     <>
-      <button type="button" className="lt-google" onClick={onClick} disabled={disabled}>
-        <GoogleIcon />
-        Continuar com Google
+      <button
+        type="button"
+        className="lt-google"
+        onClick={handleGoogleAuth}
+        disabled={isBusy}
+        aria-busy={googleLoading}
+      >
+        {googleLoading ? (
+          <>
+            <span className="lt-spinner" aria-hidden="true" />
+            Conectando ao Google…
+          </>
+        ) : (
+          <>
+            <GoogleIcon />
+            Continuar com Google
+          </>
+        )}
       </button>
       <div className="lt-divider" role="separator"><span>OU</span></div>
     </>

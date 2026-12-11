@@ -1,5 +1,7 @@
 import { useState } from "react";
+import { useNavigate } from "react-router-dom";
 import { AuthShell, GoogleAuth, Field, MailIcon, LockIcon, EyeIcon, ArrowIcon } from "./AuthKit";
+import { signIn } from "./auth-client";
 
 /* ---------- Validação ---------- */
 const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/;
@@ -13,19 +15,20 @@ function validate({ email, password }) {
   return errors;
 }
 
-/* Troque pela chamada real à sua API (ela deve lançar um Error se o login falhar). */
-const demoLogin = async ({ email }) => {
-  await new Promise((r) => setTimeout(r, 900));
-  console.log("Login enviado para:", email);
-};
+/* Traduz os códigos de erro mais comuns do Better Auth */
+function traduzirErroLogin(error) {
+  if (!error) return "Não foi possível entrar. Tente novamente.";
+  if (error.code === "INVALID_EMAIL_OR_PASSWORD") return "E-mail ou senha incorretos.";
+  if (error.code === "EMAIL_NOT_VERIFIED") return "Verifique seu e-mail antes de fazer login.";
+  if (error.code === "TOO_MANY_REQUESTS") return "Muitas tentativas. Aguarde alguns instantes.";
+  return error.message || "Não foi possível entrar. Tente novamente.";
+}
 
 /* ---------- Tela de login ---------- */
 export default function Login({
-  onSubmit = demoLogin,   // ({ email, password }) => Promise
-  onGoogleLogin,          // () => Promise
-  onForgotPassword,       // () => void
-  onSignup,               // () => void (ex.: navigate("/cadastro"))
+  onForgotPassword, // () => void (opcional, caso use modal ou função customizada)
 }) {
+  const navigate = useNavigate();
   const [values, setValues] = useState({ email: "", password: "" });
   const [touched, setTouched] = useState({});
   const [showPassword, setShowPassword] = useState(false);
@@ -59,7 +62,32 @@ export default function Login({
     e.preventDefault();
     setTouched({ email: true, password: true });
     if (Object.keys(errors).length) return;
-    run(() => onSubmit({ email: values.email.trim(), password: values.password }));
+
+    run(async () => {
+      const { error } = await signIn.email({
+        email: values.email.trim(),
+        password: values.password,
+      });
+
+      if (error) {
+        throw new Error(traduzirErroLogin(error));
+      }
+
+      navigate("/trilha");
+    });
+  };
+
+  const handleGoogleLogin = () => {
+    run(async () => {
+      const { error } = await signIn.social({
+        provider: "google",
+        callbackURL: `${window.location.origin}/trilha`,
+      });
+
+      if (error) {
+        throw new Error(error.message || "Não foi possível entrar com o Google.");
+      }
+    });
   };
 
   return (
@@ -68,7 +96,7 @@ export default function Login({
       title={<>Que bom ter <span>você</span> de volta!</>}
       subtitle="Faça login e continue sua jornada."
     >
-      <GoogleAuth onClick={() => run(async () => onGoogleLogin?.())} disabled={loading} />
+      <GoogleAuth onClick={handleGoogleLogin} disabled={loading} />
 
       <form onSubmit={handleSubmit} noValidate>
         {formError && <p className="lt-alert" role="alert">{formError}</p>}
@@ -114,7 +142,11 @@ export default function Login({
         />
 
         <div className="lt-forgot">
-          <button type="button" className="lt-link" onClick={onForgotPassword}>
+          <button
+            type="button"
+            className="lt-link"
+            onClick={onForgotPassword || (() => navigate("/recuperar-senha"))}
+          >
             Esqueci minha senha
           </button>
         </div>
@@ -136,7 +168,11 @@ export default function Login({
 
       <p className="lt-footer">
         Não tem uma conta?{" "}
-        <button type="button" className="lt-link lt-link--inline" onClick={onSignup}>
+        <button
+          type="button"
+          className="lt-link lt-link--inline"
+          onClick={() => navigate("/cadastro")}
+        >
           Criar conta
         </button>
       </p>
