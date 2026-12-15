@@ -107,6 +107,11 @@ export default function Aula({ onNavigate, onBack, onAskAssistant }) {
       const data = await res.json();
       setResultado({ correto: data.correto, mensagem: data.mensagem });
 
+      // Atualiza imediatamente o contador de vidas no topo da tela
+      if (typeof data.vidas === "number") {
+        setStats((prev) => ({ ...prev, vidas: data.vidas }));
+      }
+
       // Se acertou, recarrega automaticamente a próxima aula da trilha após 1.5s
       if (data.correto) {
         setTimeout(() => {

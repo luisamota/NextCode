@@ -29,7 +29,6 @@ async function getUsuarioAutenticado(req) {
   });
   if (!session) return null;
 
-  // Garante que existe registro na tabela USUARIO
   await pool.execute(
     `INSERT IGNORE INTO USUARIO (nome, email, senha, data_cadastro)
      VALUES (?, ?, 'AUTH_SESSION', NOW())`,
@@ -42,7 +41,6 @@ async function getUsuarioAutenticado(req) {
   );
   const usuario = users[0];
 
-  // Inscreve automaticamente nas trilhas obrigatórias se ainda não estiver inscrito
   const [obrigatorias] = await pool.execute(
     "SELECT ID_trilha FROM TRILHA WHERE obrigatoria = 1"
   );
@@ -58,12 +56,13 @@ async function getUsuarioAutenticado(req) {
   return { session: session.user, usuario };
 }
 
-// Helper: calcula XP, taxa de acerto, conquistas e sequência reais da tabela TENTATIVA
+// Helper: calcula XP, taxa de acerto, conquistas, sequência e vidas reais da tabela TENTATIVA
 async function calcularEstatisticasUsuario(usuarioId) {
   const [tentativasRows] = await pool.execute(
     `SELECT 
        COUNT(*) AS totalTentativas,
        COALESCE(SUM(CASE WHEN acerto = 1 THEN 1 ELSE 0 END), 0) AS totalAcertos,
+       COALESCE(SUM(CASE WHEN acerto = 0 AND DATE(data_tentativa) = CURDATE() THEN 1 ELSE 0 END), 0) AS errosHoje,
        COUNT(DISTINCT CASE WHEN acerto = 1 THEN ID_exercicio END) AS exerciciosUnicosConcluidos,
        COUNT(DISTINCT DATE(data_tentativa)) AS diasAtivos
      FROM TENTATIVA
@@ -74,14 +73,17 @@ async function calcularEstatisticasUsuario(usuarioId) {
   const statsRow = tentativasRows[0];
   const totalTentativas = Number(statsRow.totalTentativas || 0);
   const totalAcertos = Number(statsRow.totalAcertos || 0);
+  const errosHoje = Number(statsRow.errosHoje || 0);
   const exerciciosConcluidos = Number(statsRow.exerciciosUnicosConcluidos || 0);
   const diasAtivos = Number(statsRow.diasAtivos || 0);
 
-  // Cada exercício único concluído vale 50 XP + 10 XP por acerto extra
   const xp = exerciciosConcluidos * 50 + Math.max(0, totalAcertos - exerciciosConcluidos) * 10;
   const taxaAcerto = totalTentativas > 0 ? Math.round((totalAcertos / totalTentativas) * 100) : 100;
   const conquistas = Math.min(12, 1 + Math.floor(exerciciosConcluidos / 1));
   const sequencia = Math.max(1, diasAtivos);
+
+  // Desconta 1 vida a cada tentativa errada hoje (mínimo 0)
+  const vidas = Math.max(0, 25 - errosHoje);
 
   const [trilhasRows] = await pool.execute(
     "SELECT COUNT(*) AS qtd FROM USUARIO_TRILHA WHERE ID_usuario = ?",
@@ -93,7 +95,7 @@ async function calcularEstatisticasUsuario(usuarioId) {
     taxaAcerto,
     conquistas,
     sequencia,
-    vidas: 25,
+    vidas,
     exerciciosConcluidos,
     trilhasIniciadas: Number(trilhasRows[0]?.qtd || 1),
   };
@@ -127,7 +129,6 @@ app.get("/api/dashboard", async (req, res) => {
     const usuarioId = authData.usuario.ID_usuario;
     const stats = await calcularEstatisticasUsuario(usuarioId);
 
-    // Busca todos os usuários e calcula o XP real de cada um para o ranking
     const [rankingRows] = await pool.execute(`
       SELECT 
         u.ID_usuario,
@@ -153,7 +154,6 @@ app.get("/api/dashboard", async (req, res) => {
       xp: stats.xp,
     };
 
-    // Progresso geral médio das trilhas iniciadas
     const [progRows] = await pool.execute(
       `SELECT COALESCE(AVG(p.percentual_conclusao), 0) AS media
        FROM PROGRESSO p
@@ -242,7 +242,7 @@ app.get("/api/trilhas", async (req, res) => {
   }
 });
 
-// 4. Desbloquear / iniciar uma trilha opcional (grava em USUARIO_TRILHA e PROGRESSO)
+// 4. Desbloquear / iniciar uma trilha opcional
 app.post("/api/trilhas/:id/iniciar", async (req, res) => {
   try {
     const authData = await getUsuarioAutenticado(req);
@@ -277,7 +277,7 @@ app.post("/api/trilhas/:id/iniciar", async (req, res) => {
   }
 });
 
-// 5. Buscar a aula/exercício atual de uma trilha (CONTEUDO + EXERCICIO)
+// 5. Buscar a aula/exercício atual de uma trilha
 app.get("/api/trilhas/:id/aula", async (req, res) => {
   try {
     const authData = await getUsuarioAutenticado(req);
@@ -286,7 +286,6 @@ app.get("/api/trilhas/:id/aula", async (req, res) => {
     const trilhaId = Number(req.params.id);
     const usuarioId = authData.usuario.ID_usuario;
 
-    // Garante matrícula se o usuário acessou direto
     await pool.execute(
       `INSERT IGNORE INTO USUARIO_TRILHA (ID_usuario, ID_trilha, data_inicio, status)
        VALUES (?, ?, NOW(), 'andamento')`,
@@ -316,7 +315,6 @@ app.get("/api/trilhas/:id/aula", async (req, res) => {
 
     const total = conteudos.length;
     const concluidos = conteudos.filter((c) => Number(c.ja_acertou) > 0).length;
-    // Pega o primeiro conteúdo ainda não concluído (ou o último se já concluiu todos)
     const atual = conteudos.find((c) => Number(c.ja_acertou) === 0) || conteudos[total - 1];
 
     let dadosExercicio = {};
@@ -360,7 +358,7 @@ app.get("/api/trilhas/:id/aula", async (req, res) => {
   }
 });
 
-// 6. Verificar resposta do exercício -> grava em TENTATIVA e atualiza PROGRESSO + USUARIO_TRILHA
+// 6. Verificar resposta -> grava em TENTATIVA, desconta vidas se errar e atualiza PROGRESSO
 app.post("/api/exercicios/:id/responder", async (req, res) => {
   try {
     const authData = await getUsuarioAutenticado(req);
@@ -370,6 +368,15 @@ app.post("/api/exercicios/:id/responder", async (req, res) => {
     const usuarioId = authData.usuario.ID_usuario;
     const { respostas = [], modo = "check" } = req.body;
     const respostaUsuario = (respostas[0] || "").trim();
+
+    const statsAtuais = await calcularEstatisticasUsuario(usuarioId);
+    if (modo === "check" && statsAtuais.vidas <= 0) {
+      return res.json({
+        correto: false,
+        vidas: 0,
+        mensagem: "Você ficou sem vidas por hoje! Revise o conteúdo e volte amanhã.",
+      });
+    }
 
     const [exRows] = await pool.execute(
       `SELECT e.ID_exercicio, e.enunciado, e.dificuldade, c.ID_conteudo, c.ID_trilha, c.ID_nivel
@@ -395,7 +402,6 @@ app.post("/api/exercicios/:id/responder", async (req, res) => {
     const enviadaNormalizada = respostaUsuario.replace(/\s/g, "").toLowerCase();
     const correto = esperada ? enviadaNormalizada === esperada : respostaUsuario.length > 0;
 
-    // Se o usuário clicou apenas em "Executar Código" (simulação de console)
     if (modo === "run") {
       return res.json({
         saida: correto
@@ -405,14 +411,12 @@ app.post("/api/exercicios/:id/responder", async (req, res) => {
       });
     }
 
-    // Grava a tentativa real na tabela TENTATIVA
     await pool.execute(
       `INSERT INTO TENTATIVA (ID_usuario, ID_exercicio, resposta, acerto, data_tentativa)
        VALUES (?, ?, ?, ?, NOW())`,
       [usuarioId, exercicioId, respostaUsuario, correto ? 1 : 0]
     );
 
-    // Se acertou, atualiza PROGRESSO e USUARIO_TRILHA
     if (correto) {
       const [utRows] = await pool.execute(
         "SELECT ID_usuario_trilha FROM USUARIO_TRILHA WHERE ID_usuario = ? AND ID_trilha = ? LIMIT 1",
@@ -449,7 +453,6 @@ app.post("/api/exercicios/:id/responder", async (req, res) => {
           [usuarioTrilhaId, ex.ID_nivel, concluidosNivel, concluidosNivel, percentual]
         );
 
-        // Verifica se concluiu toda a trilha
         const [trilhaTotalRows] = await pool.execute(
           `SELECT 
              (SELECT COUNT(*) FROM CONTEUDO WHERE ID_trilha = ?) AS totalTrilha,
@@ -472,12 +475,15 @@ app.post("/api/exercicios/:id/responder", async (req, res) => {
       }
     }
 
+    const statsAtualizadas = await calcularEstatisticasUsuario(usuarioId);
     const xpGanho = ex.dificuldade === "medio" ? 75 : 50;
+
     return res.json({
       correto,
+      vidas: statsAtualizadas.vidas,
       mensagem: correto
         ? `Resposta correta! Você ganhou +${xpGanho} XP e seu progresso foi salvo no banco.`
-        : "Ainda não é isso. Revise a dica e tente novamente!",
+        : `Resposta incorreta! Você perdeu 1 vida (restam ${statsAtualizadas.vidas}). Revise a dica e tente novamente!`,
     });
   } catch (err) {
     console.error("Erro em /api/exercicios/:id/responder:", err);
