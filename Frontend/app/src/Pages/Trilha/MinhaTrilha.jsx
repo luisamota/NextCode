@@ -11,13 +11,14 @@ import { useSession } from "../../services/auth-client";
 import { perguntarAoAssistente } from "../../services/assistente";
 import "./MinhaTrilha.css";
 
-export default function MinhaTrilha({ onNavigate, onContinue, onDetails, onAskAssistant }) {
+export default function MinhaTrilha({ onNavigate, onContinue, onAskAssistant }) {
   const navigate = useNavigate();
   const { data: session, isPending } = useSession();
   const [usuarioBanco, setUsuarioBanco] = useState(null);
   const [stats, setStats] = useState({ progresso: 0, sequencia: 1, conquistas: 1, vidas: 25 });
   const [trilhas, setTrilhas] = useState([]);
   const [filtro, setFiltro] = useState("todas");
+  const [trilhaDetalhes, setTrilhaDetalhes] = useState(null);
 
   const apiUrl = import.meta.env.VITE_API_URL || "http://localhost:3000";
 
@@ -60,18 +61,23 @@ export default function MinhaTrilha({ onNavigate, onContinue, onDetails, onAskAs
     email: usuarioBanco?.email || session.user.email,
   };
 
+  // Só libera manualmente se quiser, mas agora o desbloqueio principal ocorre ao concluir a trilha anterior
   const handleUnlock = async (trilha) => {
-    try {
-      const res = await fetch(`${apiUrl}/api/trilhas/${trilha.id}/iniciar`, {
-        method: "POST",
-        credentials: "include",
-      });
-      if (res.ok) {
-        await carregarDados();
-      }
-    } catch (err) {
-      console.error("Erro ao desbloquear trilha:", err);
+    alert(`A trilha "${trilha.titulo}" está bloqueada. Conclua a trilha anterior para liberá-la!`);
+  };
+
+  // Abre modal informativo sem desbloquear e sem ir para /aula
+  const handleDetails = (trilha) => {
+    setTrilhaDetalhes(trilha);
+  };
+
+  // Só entra na aula se a trilha não estiver bloqueada
+  const handleContinueSeguro = (trilha) => {
+    if (trilha.status === "bloqueada") {
+      handleUnlock(trilha);
+      return;
     }
+    onContinue?.(trilha);
   };
 
   const lista = trilhas.filter((t) => filtro === "todas" || t.status === filtro);
@@ -122,12 +128,73 @@ export default function MinhaTrilha({ onNavigate, onContinue, onDetails, onAskAs
             <TrailCard
               key={t.id}
               trilha={t}
-              onContinue={onContinue}
+              onContinue={handleContinueSeguro}
               onUnlock={handleUnlock}
-              onDetails={onDetails || onContinue}
+              onDetails={handleDetails}
             />
           ))}
           {!lista.length && <p className="nt-empty">Nenhuma trilha nesta categoria.</p>}
+
+          {trilhaDetalhes && (
+            <div
+              role="dialog"
+              aria-modal="true"
+              style={{
+                position: "fixed",
+                inset: 0,
+                backgroundColor: "rgba(0, 0, 0, 0.65)",
+                display: "flex",
+                alignItems: "center",
+                justifyContent: "center",
+                zIndex: 1000,
+                padding: "16px",
+              }}
+              onClick={() => setTrilhaDetalhes(null)}
+            >
+              <div
+                className="nt-card"
+                style={{ maxWidth: "440px", width: "100%", padding: "24px" }}
+                onClick={(e) => e.stopPropagation()}
+              >
+                <h2 style={{ marginTop: 0 }}>{trilhaDetalhes.titulo}</h2>
+                <p>{trilhaDetalhes.descricao}</p>
+                <p>
+                  <strong>Status:</strong>{" "}
+                  {trilhaDetalhes.status === "concluida"
+                    ? "Concluída (100%)"
+                    : trilhaDetalhes.status === "bloqueada"
+                    ? "Bloqueada — conclua a trilha anterior para liberar"
+                    : "Em andamento"}
+                </p>
+                <p>
+                  <strong>Progresso:</strong> {trilhaDetalhes.conteudosFeitos || 0} de{" "}
+                  {trilhaDetalhes.totalConteudos || 0} aulas ({trilhaDetalhes.progresso}%)
+                </p>
+                <div style={{ display: "flex", justifyContent: "flex-end", gap: "10px", marginTop: "16px" }}>
+                  <button
+                    type="button"
+                    className="nt-btn nt-btn--ghost nt-btn--auto"
+                    onClick={() => setTrilhaDetalhes(null)}
+                  >
+                    Fechar
+                  </button>
+                  {trilhaDetalhes.status !== "bloqueada" && (
+                    <button
+                      type="button"
+                      className="nt-btn nt-btn--auto"
+                      onClick={() => {
+                        const selecionada = trilhaDetalhes;
+                        setTrilhaDetalhes(null);
+                        handleContinueSeguro(selecionada);
+                      }}
+                    >
+                      {trilhaDetalhes.status === "concluida" ? "Revisar" : "Continuar"}
+                    </button>
+                  )}
+                </div>
+              </div>
+            </div>
+          )}
         </main>
 
         <AssistantDock usuarioId={userReal.id} onAsk={perguntarNaTrilha} />

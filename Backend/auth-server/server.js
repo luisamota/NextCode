@@ -62,7 +62,7 @@ async function calcularEstatisticasUsuario(usuarioId) {
     `SELECT 
        COUNT(*) AS totalTentativas,
        COALESCE(SUM(CASE WHEN acerto = 1 THEN 1 ELSE 0 END), 0) AS totalAcertos,
-       COALESCE(SUM(CASE WHEN acerto = 0 AND DATE(data_tentativa) = CURDATE() THEN 1 ELSE 0 END), 0) AS errosHoje,
+       COALESCE(SUM(CASE WHEN DATE(data_tentativa) = CURDATE() THEN 1 ELSE 0 END), 0) AS tentativasHoje,
        COUNT(DISTINCT CASE WHEN acerto = 1 THEN ID_exercicio END) AS exerciciosUnicosConcluidos,
        COUNT(DISTINCT DATE(data_tentativa)) AS diasAtivos
      FROM TENTATIVA
@@ -73,7 +73,7 @@ async function calcularEstatisticasUsuario(usuarioId) {
   const statsRow = tentativasRows[0];
   const totalTentativas = Number(statsRow.totalTentativas || 0);
   const totalAcertos = Number(statsRow.totalAcertos || 0);
-  const errosHoje = Number(statsRow.errosHoje || 0);
+  const tentativasHoje = Number(statsRow.tentativasHoje || 0);
   const exerciciosConcluidos = Number(statsRow.exerciciosUnicosConcluidos || 0);
   const diasAtivos = Number(statsRow.diasAtivos || 0);
 
@@ -82,8 +82,8 @@ async function calcularEstatisticasUsuario(usuarioId) {
   const conquistas = Math.min(12, 1 + Math.floor(exerciciosConcluidos / 1));
   const sequencia = Math.max(1, diasAtivos);
 
-  // Desconta 1 vida a cada tentativa errada hoje (mínimo 0)
-  const vidas = Math.max(0, 25 - errosHoje);
+  // Desconta 1 vida a cada tentativa enviada hoje (acertando ou errando), mínimo 0
+  const vidas = Math.max(0, 25 - tentativasHoje);
 
   const [trilhasRows] = await pool.execute(
     "SELECT COUNT(*) AS qtd FROM USUARIO_TRILHA WHERE ID_usuario = ?",
@@ -387,7 +387,7 @@ app.get("/api/trilhas/:id/aula", async (req, res) => {
   }
 });
 
-// 7. Verificar resposta -> grava TENTATIVA, desconta vidas, atualiza PROGRESSO e libera próxima trilha ao concluir
+// 7. Verificar resposta -> grava TENTATIVA, desconta 1 vida (acertando ou errando), atualiza PROGRESSO e libera próxima trilha
 app.post("/api/exercicios/:id/responder", async (req, res) => {
   try {
     const authData = await getUsuarioAutenticado(req);
@@ -547,9 +547,9 @@ app.post("/api/exercicios/:id/responder", async (req, res) => {
       vidas: statsAtualizadas.vidas,
       mensagem: correto
         ? trilhaConcluidaAgora
-          ? `Parabéns! Você concluiu esta trilha (+${xpGanho} XP)${proximaTrilhaNome ? ` e desbloqueou "${proximaTrilhaNome}"!` : "!"}`
-          : `Resposta correta! Você ganhou +${xpGanho} XP e seu progresso foi salvo no banco.`
-        : `Resposta incorreta! Você perdeu 1 vida (restam ${statsAtualizadas.vidas}). Revise a dica e tente novamente!`,
+          ? `Parabéns! Você concluiu esta trilha (+${xpGanho} XP)${proximaTrilhaNome ? ` e desbloqueou "${proximaTrilhaNome}"!` : "!"} (Restam ${statsAtualizadas.vidas} vidas hoje)`
+          : `Resposta correta! Você ganhou +${xpGanho} XP e usou 1 vida (restam ${statsAtualizadas.vidas} hoje).`
+        : `Resposta incorreta! Você usou 1 vida (restam ${statsAtualizadas.vidas} hoje). Revise a dica e tente novamente!`,
     });
   } catch (err) {
     console.error("Erro em /api/exercicios/:id/responder:", err);
