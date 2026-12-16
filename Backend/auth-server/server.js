@@ -22,7 +22,7 @@ app.all("/api/auth/*splat", toNodeHandler(auth));
 
 app.use(express.json());
 
-// Helper: busca o usuário autenticado e garante matrícula nas trilhas obrigatórias
+// Helper: busca o usuário autenticado e garante matrícula apenas nas trilhas obrigatórias
 async function getUsuarioAutenticado(req) {
   const session = await auth.api.getSession({
     headers: fromNodeHeaders(req.headers),
@@ -120,7 +120,30 @@ app.get("/api/usuario/me", async (req, res) => {
   }
 });
 
-// 2. Dashboard / Ranking real do banco
+// 2. Atualizar nome do usuário no perfil
+app.put("/api/usuario/perfil", async (req, res) => {
+  try {
+    const authData = await getUsuarioAutenticado(req);
+    if (!authData) return res.status(401).json({ error: "Não autenticado" });
+
+    const novoNome = (req.body?.nome || "").trim();
+    if (!novoNome || novoNome.length < 2) {
+      return res.status(400).json({ error: "Informe um nome válido." });
+    }
+
+    await pool.execute(
+      "UPDATE USUARIO SET nome = ? WHERE ID_usuario = ?",
+      [novoNome, authData.usuario.ID_usuario]
+    );
+
+    return res.json({ ok: true, nome: novoNome });
+  } catch (err) {
+    console.error("Erro em PUT /api/usuario/perfil:", err);
+    return res.status(500).json({ error: "Erro ao atualizar perfil" });
+  }
+});
+
+// 3. Dashboard / Ranking real do banco
 app.get("/api/dashboard", async (req, res) => {
   try {
     const authData = await getUsuarioAutenticado(req);
@@ -174,7 +197,7 @@ app.get("/api/dashboard", async (req, res) => {
   }
 });
 
-// 3. Listar todas as trilhas + status e progresso real do aluno
+// 4. Listar todas as trilhas + status e progresso real do aluno
 app.get("/api/trilhas", async (req, res) => {
   try {
     const authData = await getUsuarioAutenticado(req);
@@ -242,7 +265,7 @@ app.get("/api/trilhas", async (req, res) => {
   }
 });
 
-// 4. Desbloquear / iniciar uma trilha opcional
+// 5. Desbloquear / iniciar uma trilha manualmente (caso necessário)
 app.post("/api/trilhas/:id/iniciar", async (req, res) => {
   try {
     const authData = await getUsuarioAutenticado(req);
@@ -277,7 +300,7 @@ app.post("/api/trilhas/:id/iniciar", async (req, res) => {
   }
 });
 
-// 5. Buscar a aula/exercício atual de uma trilha
+// 6. Buscar a aula/exercício atual de uma trilha (NÃO desbloqueia se estiver bloqueada)
 app.get("/api/trilhas/:id/aula", async (req, res) => {
   try {
     const authData = await getUsuarioAutenticado(req);
@@ -286,11 +309,17 @@ app.get("/api/trilhas/:id/aula", async (req, res) => {
     const trilhaId = Number(req.params.id);
     const usuarioId = authData.usuario.ID_usuario;
 
-    await pool.execute(
-      `INSERT IGNORE INTO USUARIO_TRILHA (ID_usuario, ID_trilha, data_inicio, status)
-       VALUES (?, ?, NOW(), 'andamento')`,
+    const [matricula] = await pool.execute(
+      "SELECT ID_usuario_trilha, status FROM USUARIO_TRILHA WHERE ID_usuario = ? AND ID_trilha = ? LIMIT 1",
       [usuarioId, trilhaId]
     );
+
+    if (!matricula.length) {
+      return res.status(403).json({
+        error: "Trilha bloqueada. Conclua a trilha anterior para liberá-la!",
+        bloqueada: true,
+      });
+    }
 
     const [conteudos] = await pool.execute(
       `SELECT 
@@ -343,7 +372,7 @@ app.get("/api/trilhas/:id/aula", async (req, res) => {
         progresso: Math.round((concluidos / total) * 100),
         titulo: atual.titulo,
         tipo: atual.tipo_conteudo,
-        xp: atual.dificuldade === "medio" ? 75 : 50,
+        xp: atual.dificuldade === "dificil" ? 100 : atual.dificuldade === "medio" ? 75 : 50,
         desafio: dadosExercicio.desafio,
         descricao: dadosExercicio.descricao,
         codigo: dadosExercicio.codigo,
@@ -358,7 +387,7 @@ app.get("/api/trilhas/:id/aula", async (req, res) => {
   }
 });
 
-// 6. Verificar resposta -> grava em TENTATIVA, desconta vidas se errar e atualiza PROGRESSO
+// 7. Verificar resposta -> grava TENTATIVA, desconta vidas, atualiza PROGRESSO e libera próxima trilha ao concluir
 app.post("/api/exercicios/:id/responder", async (req, res) => {
   try {
     const authData = await getUsuarioAutenticado(req);
@@ -417,6 +446,9 @@ app.post("/api/exercicios/:id/responder", async (req, res) => {
       [usuarioId, exercicioId, respostaUsuario, correto ? 1 : 0]
     );
 
+    let trilhaConcluidaAgora = false;
+    let proximaTrilhaNome = null;
+
     if (correto) {
       const [utRows] = await pool.execute(
         "SELECT ID_usuario_trilha FROM USUARIO_TRILHA WHERE ID_usuario = ? AND ID_trilha = ? LIMIT 1",
@@ -471,18 +503,52 @@ app.post("/api/exercicios/:id/responder", async (req, res) => {
             "UPDATE USUARIO_TRILHA SET status = 'concluida' WHERE ID_usuario_trilha = ?",
             [usuarioTrilhaId]
           );
+          trilhaConcluidaAgora = true;
+
+          // Libera automaticamente a próxima trilha na ordem
+          const [proxRows] = await pool.execute(
+            "SELECT ID_trilha, nome_trilha FROM TRILHA WHERE ID_trilha > ? ORDER BY ID_trilha ASC LIMIT 1",
+            [ex.ID_trilha]
+          );
+
+          if (proxRows.length > 0) {
+            const prox = proxRows[0];
+            proximaTrilhaNome = prox.nome_trilha;
+
+            await pool.execute(
+              `INSERT IGNORE INTO USUARIO_TRILHA (ID_usuario, ID_trilha, data_inicio, status)
+               VALUES (?, ?, NOW(), 'andamento')`,
+              [usuarioId, prox.ID_trilha]
+            );
+
+            const [proxUtRows] = await pool.execute(
+              "SELECT ID_usuario_trilha FROM USUARIO_TRILHA WHERE ID_usuario = ? AND ID_trilha = ? LIMIT 1",
+              [usuarioId, prox.ID_trilha]
+            );
+
+            if (proxUtRows[0]) {
+              await pool.execute(
+                `INSERT IGNORE INTO PROGRESSO (ID_usuario_trilha, ID_nivel, conteudos_concluidos, exercicios_concluidos, percentual_conclusao, data_atualizacao)
+                 VALUES (?, 1, 0, 0, 0.00, NOW())`,
+                [proxUtRows[0].ID_usuario_trilha]
+              );
+            }
+          }
         }
       }
     }
 
     const statsAtualizadas = await calcularEstatisticasUsuario(usuarioId);
-    const xpGanho = ex.dificuldade === "medio" ? 75 : 50;
+    const xpGanho = ex.dificuldade === "dificil" ? 100 : ex.dificuldade === "medio" ? 75 : 50;
 
     return res.json({
       correto,
+      trilhaConcluida: trilhaConcluidaAgora,
       vidas: statsAtualizadas.vidas,
       mensagem: correto
-        ? `Resposta correta! Você ganhou +${xpGanho} XP e seu progresso foi salvo no banco.`
+        ? trilhaConcluidaAgora
+          ? `Parabéns! Você concluiu esta trilha (+${xpGanho} XP)${proximaTrilhaNome ? ` e desbloqueou "${proximaTrilhaNome}"!` : "!"}`
+          : `Resposta correta! Você ganhou +${xpGanho} XP e seu progresso foi salvo no banco.`
         : `Resposta incorreta! Você perdeu 1 vida (restam ${statsAtualizadas.vidas}). Revise a dica e tente novamente!`,
     });
   } catch (err) {

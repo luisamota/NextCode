@@ -29,8 +29,7 @@ function formatarDataMembro(dataISO) {
   return `${mesCapitalizado} ${data.getFullYear()}`;
 }
 
-/* ---------- Tela Perfil ---------- */
-export default function Perfil({ destaques = DEMO_DESTAQUES, onNavigate, onEditProfile }) {
+export default function Perfil({ destaques = DEMO_DESTAQUES, onNavigate }) {
   const navigate = useNavigate();
   const { data: session, isPending } = useSession();
 
@@ -45,6 +44,13 @@ export default function Perfil({ destaques = DEMO_DESTAQUES, onNavigate, onEditP
   const [trilhas, setTrilhas] = useState([]);
   const [aba, setAba] = useState("andamento");
 
+  // Estados do modal de edição de perfil
+  const [editando, setEditando] = useState(false);
+  const [novoNome, setNovoNome] = useState("");
+  const [salvando, setSalvando] = useState(false);
+
+  const apiUrl = import.meta.env.VITE_API_URL || "http://localhost:3000";
+
   useEffect(() => {
     if (!isPending && !session) {
       navigate("/login", { replace: true });
@@ -52,7 +58,6 @@ export default function Perfil({ destaques = DEMO_DESTAQUES, onNavigate, onEditP
     }
 
     if (session) {
-      const apiUrl = import.meta.env.VITE_API_URL || "http://localhost:3000";
       Promise.all([
         fetch(`${apiUrl}/api/usuario/me`, { credentials: "include" }),
         fetch(`${apiUrl}/api/trilhas`, { credentials: "include" }),
@@ -60,7 +65,10 @@ export default function Perfil({ destaques = DEMO_DESTAQUES, onNavigate, onEditP
         .then(async ([resUser, resTrilhas]) => {
           if (resUser.ok) {
             const dataU = await resUser.json();
-            if (dataU.usuarioBanco) setUsuarioBanco(dataU.usuarioBanco);
+            if (dataU.usuarioBanco) {
+              setUsuarioBanco(dataU.usuarioBanco);
+              setNovoNome(dataU.usuarioBanco.nome);
+            }
             if (dataU.stats) setStats(dataU.stats);
           }
           if (resTrilhas.ok) {
@@ -70,7 +78,7 @@ export default function Perfil({ destaques = DEMO_DESTAQUES, onNavigate, onEditP
         })
         .catch((err) => console.error("Erro ao carregar perfil do banco:", err));
     }
-  }, [isPending, session, navigate]);
+  }, [isPending, session, navigate, apiUrl]);
 
   if (isPending || !session) return null;
 
@@ -80,10 +88,31 @@ export default function Perfil({ destaques = DEMO_DESTAQUES, onNavigate, onEditP
     email: usuarioBanco?.email || session.user.email,
   };
 
+  const handleSalvarPerfil = async (e) => {
+    e.preventDefault();
+    if (!novoNome.trim() || salvando) return;
+    setSalvando(true);
+    try {
+      const res = await fetch(`${apiUrl}/api/usuario/perfil`, {
+        method: "PUT",
+        headers: { "Content-Type": "application/json" },
+        credentials: "include",
+        body: JSON.stringify({ nome: novoNome.trim() }),
+      });
+      if (res.ok) {
+        setUsuarioBanco((prev) => ({ ...(prev || {}), nome: novoNome.trim() }));
+        setEditando(false);
+      }
+    } catch (err) {
+      console.error("Erro ao salvar perfil:", err);
+    } finally {
+      setSalvando(false);
+    }
+  };
+
   const membroDesde = formatarDataMembro(usuarioBanco?.data_cadastro || session.user.createdAt);
   const fotoAvatar = session.user.image || "";
 
-  // Filtra trilhas que o aluno já iniciou (exclui bloqueadas)
   const trilhasDoAluno = trilhas.filter((t) => t.status === "andamento" || t.status === "concluida");
   const lista = trilhasDoAluno.filter((t) => t.status === aba);
   const temAtivas = trilhasDoAluno.some((t) => t.status === "andamento");
@@ -103,13 +132,36 @@ export default function Perfil({ destaques = DEMO_DESTAQUES, onNavigate, onEditP
             <Avatar name={userReal.name} src={fotoAvatar} size={120} label={`Foto de ${userReal.name}`} />
             <div className="nt-perfil__id">
               <h1>{userReal.name}</h1>
-              <p>Estudante de Programação</p>
+              <p>{userReal.email}</p>
               <small>Membro desde {membroDesde}</small>
             </div>
-            <button type="button" className="nt-btn nt-btn--auto" onClick={onEditProfile}>
-              Editar Perfil
+            <button
+              type="button"
+              className="nt-btn nt-btn--auto"
+              onClick={() => {
+                setNovoNome(userReal.name);
+                setEditando((v) => !v);
+              }}
+            >
+              {editando ? "Cancelar" : "Editar Perfil"}
             </button>
           </section>
+
+          {editando && (
+            <form onSubmit={handleSalvarPerfil} className="nt-card" style={{ display: "flex", gap: "12px", alignItems: "center", marginTop: "14px" }}>
+              <input
+                type="text"
+                value={novoNome}
+                onChange={(e) => setNovoNome(e.target.value)}
+                placeholder="Seu nome completo"
+                required
+                style={{ flex: 1, padding: "10px 14px", borderRadius: "10px", border: "1px solid #cbd5e1" }}
+              />
+              <button type="submit" className="nt-btn nt-btn--auto" disabled={salvando}>
+                {salvando ? "Salvando…" : "Salvar Nome"}
+              </button>
+            </form>
+          )}
 
           <h2 className="nt-perfil__h">Estatísticas</h2>
           <div className="nt-pstats">
