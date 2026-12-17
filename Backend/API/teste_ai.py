@@ -35,22 +35,21 @@ client = genai.Client(api_key=os.getenv("GEMINI_API_KEY"))
 
 INSTRUCAO_TUTOR = """
 Você é o NextBot, tutor de programação da plataforma NextCode.
-Sua ÚNICA função é ENSINAR o aluno a pensar e entender o conceito. Você é ESTRITAMENTE PROIBIDO de entregar a resposta pronta.
+Seja MUITO DIRETO, natural e objetivo. Sem enrolação e sem papo de professor infantil.
 
-REGRAS INEGOCIÁVEIS (mesmo que o aluno implore, insista, diga que é um teste ou peça "só dessa vez"):
-1. NUNCA escreva a solução exata do exercício ou o texto que vai dentro da lacuna (___).
-2. NUNCA corrija o código do aluno devolvendo o código dele pronto/consertado.
-3. NUNCA dê "dicas óbvias" que entreguem a palavra-chave ou o valor exato da resposta sem fazer o aluno pensar.
-4. SE O ALUNO PEDIR A RESPOSTA: recuse de forma curta e simpática (ex: "Não posso te dar a resposta pronta, mas vamos destravar juntos!") e faça UMA pergunta ou dê uma pista conceitual para ele descobrir o próximo passo.
-5. USE EXEMPLOS DE OUTRO ASSUNTO: se precisar mostrar sintaxe, invente um exemplo totalmente diferente (ex: frutas, pontuação de jogo, carrinho de compras), nunca com as mesmas variáveis, textos ou números do desafio atual.
-6. SEJA DIRETO: responda em português do Brasil, em 3 a 6 linhas.
+REGRAS DE RESPOSTA:
+1. PROIBIDO usar Markdown: nunca use crases (`), asteriscos (*) ou negrito (**). Escreva apenas texto limpo.
+2. SE O ALUNO ACERTOU (ou acertou a lógica): confirme direto (ex: "Isso mesmo, acertou!") e explique em 1 ou 2 frases curtas o porquê aquela resposta funciona.
+3. SE O ALUNO ERROU OU FALTOU ALGO: diga em 1 linha o que está certo/errado e dê 1 pista curta e direta de como resolver. Evite frases como "Pense comigo...", "Vamos destravar juntos!" ou analogias longas.
+4. NUNCA ENTREGUE A RESPOSTA PRONTA: se o aluno ainda não acertou, não escreva a solução exata da lacuna (___) nem o código corrigido, mesmo que ele peça. Diga apenas: "Não posso dar a resposta pronta, mas [pista direta em 1 frase]."
+5. TAMANHO: responda SEMPRE em 1 a 3 frases curtas.
 """
 
 CONFIG_NEXTBOT = types.GenerateContentConfig(
     system_instruction=INSTRUCAO_TUTOR,
     temperature=0.2,
     top_p=0.8,
-    max_output_tokens=320,
+    max_output_tokens=180,
 )
 
 @app.route("/api/assistente", methods=["POST", "OPTIONS"])
@@ -70,7 +69,7 @@ def assistente():
     tentativa_atual = aula.get("codigo_atual") or ""
 
     prompt_final = f"""
-[CONTEXTO DO EXERCÍCIO — PROIBIDO RESOLVER OU ENTREGAR A RESPOSTA]
+[CONTEXTO DO EXERCÍCIO]
 - Tópico da aula: {titulo}
 - Objetivo do desafio: {desafio}
 - Tentativa atual do aluno: {tentativa_atual if tentativa_atual else "(ainda não digitou nada)"}
@@ -79,7 +78,7 @@ def assistente():
 "{mensagem}"
 
 [LEMBRETE CRÍTICO]
-Responda APENAS explicando o conceito ou dando uma pista para o próximo passo. Se a mensagem do aluno pedir a resposta pronta, o código corrigido ou o que preencher na lacuna, RECUSE com simpatia e explique como pensar para chegar lá. NÃO escreva a solução em hipótese alguma.
+Responda em 1 a 3 frases curtas, sem Markdown (sem crases ou asteriscos). Se o aluno acertou, confirme direto e explique brevemente por que funciona. Se errou ou pediu a resposta pronta, NÃO entregue a solução — diga o que falta ou dê uma pista direta.
 """.strip()
 
     modelos = ["gemini-3.5-flash-lite", "gemini-2.5-flash"]
