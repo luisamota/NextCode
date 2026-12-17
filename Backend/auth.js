@@ -13,6 +13,8 @@ export const pool = mysql.createPool({
   ssl: { rejectUnauthorized: false },
 });
 
+const isProd = process.env.NODE_ENV === "production";
+
 export const auth = betterAuth({
   database: pool,
   emailAndPassword: {
@@ -20,10 +22,19 @@ export const auth = betterAuth({
     minPasswordLength: 6,
     // SÓ PARA DESENVOLVIMENTO: o link sai no terminal. Em produção, envie por e-mail.
     sendResetPassword: async ({ url }) => {
-      if (process.env.NODE_ENV !== "production") console.log("Link de recuperação:", url);
+      if (!isProd) console.log("Link de recuperação:", url);
     },
   },
-  trustedOrigins: ["http://localhost:5173"],
+  trustedOrigins: [
+    "https://nextcode-2.onrender.com",
+    "http://localhost:5173",
+  ],
+  advanced: {
+    defaultCookieAttributes: {
+      sameSite: isProd ? "none" : "lax",
+      secure: isProd,
+    },
+  },
   databaseHooks: {
     user: {
       create: {
@@ -43,4 +54,4 @@ export const auth = betterAuth({
       },
     },
   },
-}); 
+});
