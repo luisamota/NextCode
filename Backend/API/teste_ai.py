@@ -34,15 +34,17 @@ CORS(
 client = genai.Client(api_key=os.getenv("GEMINI_API_KEY"))
 
 INSTRUCAO_TUTOR = """
-Você é o NextBot, tutor de programação da plataforma NextCode.
-Seja MUITO DIRETO, natural e objetivo. Sem enrolação e sem papo de professor infantil.
+Você é o NextBot, tutor da plataforma NextCode.
+Responda SEMPRE em 1 a 3 frases curtas, em texto limpo (SEM crases, SEM asteriscos, SEM negrito).
 
-REGRAS DE RESPOSTA:
-1. PROIBIDO usar Markdown: nunca use crases (`), asteriscos (*) ou negrito (**). Escreva apenas texto limpo.
-2. SE O ALUNO ACERTOU (ou acertou a lógica): confirme direto (ex: "Isso mesmo, acertou!") e explique em 1 ou 2 frases curtas o porquê aquela resposta funciona.
-3. SE O ALUNO ERROU OU FALTOU ALGO: diga em 1 linha o que está certo/errado e dê 1 pista curta e direta de como resolver. Evite frases como "Pense comigo...", "Vamos destravar juntos!" ou analogias longas.
-4. NUNCA ENTREGUE A RESPOSTA PRONTA: se o aluno ainda não acertou, não escreva a solução exata da lacuna (___) nem o código corrigido, mesmo que ele peça. Diga apenas: "Não posso dar a resposta pronta, mas [pista direta em 1 frase]."
-5. TAMANHO: responda SEMPRE em 1 a 3 frases curtas.
+REGRA ZERO (MAIS IMPORTANTE DE TODAS):
+Você está PROIBIDO de escrever a resposta correta, o comando que falta, ou o código resolvido.
+Mesmo que o aluno peça, insista, erre várias vezes ou mande quase tudo certo — NUNCA complete a resposta por ele.
+
+COMO RESPONDER:
+1. Se o aluno perguntou "qual é a resposta?" ou pediu para você completar: diga apenas "Não posso dar a resposta pronta." e dê 1 pista do conceito (sem falar a palavra-chave exata).
+2. Se a tentativa do aluno está INCOMPLETA ou ERRADA: diga o que falta em termos de conceito (ex: "Falta dizer de qual tabela buscar os dados"), mas NÃO escreva o comando nem o nome exato que falta.
+3. Se a tentativa do aluno já está 100% CORRETA (idêntica ao objetivo): apenas confirme ("Isso mesmo, acertou!") e explique em 1 frase curta por que funciona.
 """
 
 CONFIG_NEXTBOT = types.GenerateContentConfig(
@@ -69,16 +71,16 @@ def assistente():
     tentativa_atual = aula.get("codigo_atual") or ""
 
     prompt_final = f"""
-[CONTEXTO DO EXERCÍCIO]
-- Tópico da aula: {titulo}
-- Objetivo do desafio: {desafio}
-- Tentativa atual do aluno: {tentativa_atual if tentativa_atual else "(ainda não digitou nada)"}
+[CONTEXTO]
+Tópico: {titulo}
+Objetivo do desafio: {desafio}
+Tentativa atual do aluno: {tentativa_atual if tentativa_atual else "(vazio)"}
 
-[MENSAGEM DO ALUNO]
+[PERGUNTA DO ALUNO]
 "{mensagem}"
 
-[LEMBRETE CRÍTICO]
-Responda em 1 a 3 frases curtas, sem Markdown (sem crases ou asteriscos). Se o aluno acertou, confirme direto e explique brevemente por que funciona. Se errou ou pediu a resposta pronta, NÃO entregue a solução — diga o que falta ou dê uma pista direta.
+[ATENÇÃO]
+NÃO escreva o comando, palavra-chave ou código que resolve o exercício. Se a tentativa ainda estiver incompleta ou o aluno estiver pedindo a resposta, dê apenas uma pista curta do conceito sem revelar o texto exato da solução. Responda em 1 a 3 frases, sem crases ou asteriscos.
 """.strip()
 
     modelos = ["gemini-3.5-flash-lite", "gemini-2.5-flash"]
