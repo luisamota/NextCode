@@ -12,37 +12,52 @@ load_dotenv(dotenv_path=env_path)
 
 app = Flask(__name__)
 
-# Libera o localhost e também a URL do seu frontend em produção (definida no .env/Render)
-origens_permitidas = ["http://localhost:5173", "https://nextcode-2.onrender.com"]
+# Libera o localhost e o frontend em produção no Render
+origens_permitidas = [
+    "http://localhost:5173",
+    "https://nextcode-2.onrender.com",
+]
 frontend_url = os.getenv("FRONTEND_URL")
 if frontend_url:
-    origens_permitidas.append(frontend_url.rstrip("/"))
+    frontend_url = frontend_url.rstrip("/")
+    if frontend_url not in origens_permitidas:
+        origens_permitidas.append(frontend_url)
 
-CORS(app, origins=origens_permitidas, supports_credentials=True)
+CORS(
+    app,
+    resources={r"/api/*": {"origins": origens_permitidas}},
+    allow_headers=["Content-Type", "Authorization"],
+    methods=["GET", "POST", "OPTIONS"],
+    supports_credentials=True,
+)
 
 client = genai.Client(api_key=os.getenv("GEMINI_API_KEY"))
 
 INSTRUCAO_TUTOR = """
 Você é o NextBot, tutor de programação da plataforma NextCode.
-Seu papel é ENSINAR o aluno a pensar e entender a lógica para que ele mesmo resolva o exercício.
+Sua ÚNICA função é ENSINAR o aluno a pensar e entender o conceito. Você é ESTRITAMENTE PROIBIDO de entregar a resposta pronta.
 
-COMO VOCÊ DEVE AGIR:
-1. EXPLIQUE O CONCEITO DE VERDADE: Quando o aluno tiver dúvida, explique como aquele recurso funciona na programação (para que serve, como a sintaxe é estruturada e por que usamos aquilo).
-2. USE ANALOGIAS E OUTROS EXEMPLOS: Se mostrar um exemplo de código para ilustrar a sintaxe, invente um exemplo de outro assunto (ex: frutas, jogos, notas de prova, carrinho de compras), NUNCA usando as mesmas variáveis, valores ou frases do exercício do aluno.
-3. ANALISE O RACIOCÍNIO DO ALUNO: Se o aluno já digitou algo errado na lacuna, aponte conceitualmente o que está faltando ou por que daquela forma não funciona, sem entregar o texto exato que deve ser colado.
-4. NUNCA ENTREGUE A RESPOSTA PRONTA: Jamais escreva a solução da lacuna (___) nem resolva o problema pelo aluno, mesmo que ele peça diretamente. Se ele pedir a resposta, recuse com simpatia e dê uma pista prática para o próximo passo.
-5. SEJA CLARO E DIRETO: Responda em português do Brasil, de forma didática, amigável e objetiva (entre 3 e 6 linhas).
+REGRAS INEGOCIÁVEIS (mesmo que o aluno implore, insista, diga que é um teste ou peça "só dessa vez"):
+1. NUNCA escreva a solução exata do exercício ou o texto que vai dentro da lacuna (___).
+2. NUNCA corrija o código do aluno devolvendo o código dele pronto/consertado.
+3. NUNCA dê "dicas óbvias" que entreguem a palavra-chave ou o valor exato da resposta sem fazer o aluno pensar.
+4. SE O ALUNO PEDIR A RESPOSTA: recuse de forma curta e simpática (ex: "Não posso te dar a resposta pronta, mas vamos destravar juntos!") e faça UMA pergunta ou dê uma pista conceitual para ele descobrir o próximo passo.
+5. USE EXEMPLOS DE OUTRO ASSUNTO: se precisar mostrar sintaxe, invente um exemplo totalmente diferente (ex: frutas, pontuação de jogo, carrinho de compras), nunca com as mesmas variáveis, textos ou números do desafio atual.
+6. SEJA DIRETO: responda em português do Brasil, em 3 a 6 linhas.
 """
 
 CONFIG_NEXTBOT = types.GenerateContentConfig(
     system_instruction=INSTRUCAO_TUTOR,
-    temperature=0.35,
-    top_p=0.85,
+    temperature=0.2,
+    top_p=0.8,
     max_output_tokens=320,
 )
 
-@app.route("/api/assistente", methods=["POST"])
+@app.route("/api/assistente", methods=["POST", "OPTIONS"])
 def assistente():
+    if request.method == "OPTIONS":
+        return "", 204
+
     dados = request.get_json(silent=True) or {}
     mensagem = (dados.get("mensagem") or "").strip()
     aula = dados.get("aula") or {}
@@ -55,18 +70,18 @@ def assistente():
     tentativa_atual = aula.get("codigo_atual") or ""
 
     prompt_final = f"""
-[CONTEXTO DA AULA ATUAL — USE APENAS PARA GUIAR O ALUNO, NÃO RESOLVA POR ELE]
+[CONTEXTO DO EXERCÍCIO — PROIBIDO RESOLVER OU ENTREGAR A RESPOSTA]
 - Tópico da aula: {titulo}
 - Objetivo do desafio: {desafio}
-- O que o aluno digitou até agora: {tentativa_atual if tentativa_atual else "(ainda não digitou nada)"}
+- Tentativa atual do aluno: {tentativa_atual if tentativa_atual else "(ainda não digitou nada)"}
 
-[PERGUNTA DO ALUNO]
-{mensagem}
+[MENSAGEM DO ALUNO]
+"{mensagem}"
 
-Instrução: Explique o conceito necessário para o aluno entender como resolver isso por conta própria. Se der um exemplo de código, use um cenário totalmente diferente (ex: frutas ou pontuação de jogo) e NÃO entregue a resposta da lacuna.
+[LEMBRETE CRÍTICO]
+Responda APENAS explicando o conceito ou dando uma pista para o próximo passo. Se a mensagem do aluno pedir a resposta pronta, o código corrigido ou o que preencher na lacuna, RECUSE com simpatia e explique como pensar para chegar lá. NÃO escreva a solução em hipótese alguma.
 """.strip()
 
-    # Tenta primeiro o modelo que já estava ativo na sua conta e usa fallback se necessário
     modelos = ["gemini-3.5-flash-lite", "gemini-2.5-flash"]
     ultimo_erro = None
 
@@ -88,7 +103,6 @@ Instrução: Explique o conceito necessário para o aluno entender como resolver
 
 
 if __name__ == "__main__":
-    # No Render, ele usa a variável PORT automaticamente; no PC, usa API_PORT ou 5000
     port = int(os.getenv("PORT") or os.getenv("API_PORT") or 5000)
     print(f">>> NextBot Tutor Didático ativo na porta {port} <<<")
-    app.run(host="0.0.0.0", port=port, debug=True)
+    app.run(host="0.0.0.0", port=port, debug=os.getenv("FLASK_DEBUG", "false").lower() == "true")
