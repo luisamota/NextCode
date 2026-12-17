@@ -1,4 +1,6 @@
-const AI_API_URL = import.meta.env.VITE_AI_URL || "http://localhost:5000";
+const AI_API_URL = (
+  import.meta.env.VITE_AI_URL || "https://nextcode-1.onrender.com"
+).replace(/\/$/, "");
 
 export async function perguntarAoAssistente(mensagem, usuarioId, aula = null) {
   // Envia apenas o contexto pedagógico (sem gabarito, caso exista no objeto)
