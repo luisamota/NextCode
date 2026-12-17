@@ -5,10 +5,20 @@ from dotenv import load_dotenv
 from google import genai
 from google.genai import types
 
-load_dotenv()
+# Aponta para o .env que está na pasta pai (Backend/.env)
+base_dir = os.path.dirname(os.path.abspath(__file__))
+env_path = os.path.join(base_dir, '..', '.env')
+load_dotenv(dotenv_path=env_path)
 
 app = Flask(__name__)
-CORS(app, origins=["http://localhost:5173"], supports_credentials=True)
+
+# Libera o localhost e também a URL do seu frontend em produção (definida no .env/Render)
+origens_permitidas = ["http://localhost:5173"]
+frontend_url = os.getenv("FRONTEND_URL")
+if frontend_url:
+    origens_permitidas.append(frontend_url.rstrip("/"))
+
+CORS(app, origins=origens_permitidas, supports_credentials=True)
 
 client = genai.Client(api_key=os.getenv("GEMINI_API_KEY"))
 
@@ -78,5 +88,7 @@ Instrução: Explique o conceito necessário para o aluno entender como resolver
 
 
 if __name__ == "__main__":
-    print(">>> NextBot Tutor Didático ativo na porta 5000 <<<")
-    app.run(host="0.0.0.0", port=5000, debug=True)
+    # No Render, ele usa a variável PORT automaticamente; no PC, usa API_PORT ou 5000
+    port = int(os.getenv("PORT") or os.getenv("API_PORT") or 5000)
+    print(f">>> NextBot Tutor Didático ativo na porta {port} <<<")
+    app.run(host="0.0.0.0", port=port, debug=True)

@@ -14,10 +14,11 @@ const SUGESTOES = [
    O histórico fica guardado aqui, então não se perde ao fechar o painel. */
 export default function AssistantDock({
   usuarioId = 1,
+  flutuante = false, // começa fechado, só com o botão
   onAsk = (texto) => perguntarAoAssistente(texto, usuarioId), // (texto) => Promise<string>
 }) {
   const [open, setOpen] = useState(
-    () => typeof window === "undefined" || window.matchMedia("(min-width: 1101px)").matches
+    () => !flutuante && (typeof window === "undefined" || window.matchMedia("(min-width: 1101px), (max-width: 820px)").matches)
   );
   const [messages, setMessages] = useState([]);
   const [draft, setDraft] = useState("");

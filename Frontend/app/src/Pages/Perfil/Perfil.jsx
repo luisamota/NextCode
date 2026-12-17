@@ -6,6 +6,7 @@ import ProgressBar from "../../components/ui/ProgressBar";
 import TrailIcon from "../../components/ui/TrailIcon";
 import { Medal } from "../../components/ui/Illustrations";
 import { useSession } from "../../services/auth-client";
+import { teclasDasAbas } from "../../components/ui/abas";
 import "./Perfil.css";
 
 const DEMO_DESTAQUES = [
@@ -44,11 +45,6 @@ export default function Perfil({ destaques = DEMO_DESTAQUES, onNavigate }) {
   const [trilhas, setTrilhas] = useState([]);
   const [aba, setAba] = useState("andamento");
 
-  // Estados do modal de edição de perfil
-  const [editando, setEditando] = useState(false);
-  const [novoNome, setNovoNome] = useState("");
-  const [salvando, setSalvando] = useState(false);
-
   const apiUrl = import.meta.env.VITE_API_URL || "http://localhost:3000";
 
   useEffect(() => {
@@ -67,7 +63,6 @@ export default function Perfil({ destaques = DEMO_DESTAQUES, onNavigate }) {
             const dataU = await resUser.json();
             if (dataU.usuarioBanco) {
               setUsuarioBanco(dataU.usuarioBanco);
-              setNovoNome(dataU.usuarioBanco.nome);
             }
             if (dataU.stats) setStats(dataU.stats);
           }
@@ -86,28 +81,6 @@ export default function Perfil({ destaques = DEMO_DESTAQUES, onNavigate }) {
     id: usuarioBanco?.ID_usuario || session.user.id,
     name: usuarioBanco?.nome || session.user.name || "Estudante",
     email: usuarioBanco?.email || session.user.email,
-  };
-
-  const handleSalvarPerfil = async (e) => {
-    e.preventDefault();
-    if (!novoNome.trim() || salvando) return;
-    setSalvando(true);
-    try {
-      const res = await fetch(`${apiUrl}/api/usuario/perfil`, {
-        method: "PUT",
-        headers: { "Content-Type": "application/json" },
-        credentials: "include",
-        body: JSON.stringify({ nome: novoNome.trim() }),
-      });
-      if (res.ok) {
-        setUsuarioBanco((prev) => ({ ...(prev || {}), nome: novoNome.trim() }));
-        setEditando(false);
-      }
-    } catch (err) {
-      console.error("Erro ao salvar perfil:", err);
-    } finally {
-      setSalvando(false);
-    }
   };
 
   const membroDesde = formatarDataMembro(usuarioBanco?.data_cadastro || session.user.createdAt);
@@ -138,30 +111,11 @@ export default function Perfil({ destaques = DEMO_DESTAQUES, onNavigate }) {
             <button
               type="button"
               className="nt-btn nt-btn--auto"
-              onClick={() => {
-                setNovoNome(userReal.name);
-                setEditando((v) => !v);
-              }}
+              onClick={() => navigate("/perfil/editar")}
             >
-              {editando ? "Cancelar" : "Editar Perfil"}
+              Editar Perfil
             </button>
           </section>
-
-          {editando && (
-            <form onSubmit={handleSalvarPerfil} className="nt-card" style={{ display: "flex", gap: "12px", alignItems: "center", marginTop: "14px" }}>
-              <input
-                type="text"
-                value={novoNome}
-                onChange={(e) => setNovoNome(e.target.value)}
-                placeholder="Seu nome completo"
-                required
-                style={{ flex: 1, padding: "10px 14px", borderRadius: "10px", border: "1px solid #cbd5e1" }}
-              />
-              <button type="submit" className="nt-btn nt-btn--auto" disabled={salvando}>
-                {salvando ? "Salvando…" : "Salvar Nome"}
-              </button>
-            </form>
-          )}
 
           <h2 className="nt-perfil__h">Estatísticas</h2>
           <div className="nt-pstats">
@@ -185,7 +139,7 @@ export default function Perfil({ destaques = DEMO_DESTAQUES, onNavigate }) {
 
           <div className="nt-perfil__tabs">
             <h2 className="nt-perfil__h">Trilhas</h2>
-            <div role="tablist" aria-label="Filtro de trilhas" className="nt-utabs">
+            <div role="tablist" onKeyDown={teclasDasAbas} aria-label="Filtro de trilhas" className="nt-utabs">
               {ABAS.map((a) => (
                 <button
                   key={a.id}

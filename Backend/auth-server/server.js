@@ -1,17 +1,28 @@
+import path from "path";
+import { fileURLToPath } from "url";
 import express from "express";
 import cors from "cors";
 import dotenv from "dotenv";
 import { toNodeHandler, fromNodeHeaders } from "better-auth/node";
 import { auth, pool } from "./auth.js";
 
-dotenv.config();
+// Aponta para o .env unificado na pasta pai (Backend/.env)
+const __filename = fileURLToPath(import.meta.url);
+const __dirname = path.dirname(__filename);
+dotenv.config({ path: path.resolve(__dirname, "..", ".env") });
 
 const app = express();
-const PORT = process.env.PORT || 3000;
+const PORT = process.env.PORT || process.env.AUTH_PORT || 3000;
+
+// Libera o localhost e também a URL do seu frontend em produção (definida no .env/Render)
+const origensPermitidas = ["http://localhost:5173"];
+if (process.env.FRONTEND_URL) {
+  origensPermitidas.push(process.env.FRONTEND_URL.replace(/\/$/, ""));
+}
 
 app.use(
   cors({
-    origin: "http://localhost:5173",
+    origin: origensPermitidas,
     methods: ["GET", "POST", "PUT", "DELETE", "OPTIONS"],
     credentials: true,
   })
@@ -102,6 +113,14 @@ async function calcularEstatisticasUsuario(usuarioId) {
 }
 
 // 1. Dados do usuário logado + estatísticas reais
+async function buscarPerfil(id) {
+  const [rows] = await pool.execute(
+    "SELECT usuario, bio, objetivo, notificar, metaXp FROM PERFIL_USUARIO WHERE ID_usuario = ?",
+    [id]
+  );
+  return rows[0] ? { ...rows[0], notificar: Boolean(rows[0].notificar) } : {};
+}
+
 app.get("/api/usuario/me", async (req, res) => {
   try {
     const authData = await getUsuarioAutenticado(req);
@@ -111,7 +130,7 @@ app.get("/api/usuario/me", async (req, res) => {
 
     return res.json({
       session: authData.session,
-      usuarioBanco: authData.usuario,
+      usuarioBanco: { ...authData.usuario, ...(await buscarPerfil(authData.usuario.ID_usuario)) },
       stats,
     });
   } catch (err) {
@@ -131,6 +150,33 @@ app.put("/api/usuario/perfil", async (req, res) => {
       return res.status(400).json({ error: "Informe um nome válido." });
     }
 
+    const usuario = String(req.body.usuario || "").trim().replace(/^@/, "") || null;
+    const bio = String(req.body.bio || "").trim();
+    const objetivo = req.body.objetivo || "web";
+    const metaXp = Number(req.body.metaXp || 30);
+    const notificar = req.body.notificar === false ? 0 : 1;
+    if (
+      (usuario && !/^[\w.]{3,30}$/.test(usuario)) || bio.length > 160 ||
+      !["web", "python", "dados"].includes(objetivo) || ![10, 30, 50].includes(metaXp)
+    ) {
+      return res.status(400).json({ error: "Confira o nome de usuário (3 a 30 letras, números, _ ou .) e a bio (até 160)." });
+    }
+
+    if (usuario) {
+      const [outro] = await pool.execute(
+        "SELECT 1 FROM PERFIL_USUARIO WHERE usuario = ? AND ID_usuario <> ?",
+        [usuario, authData.usuario.ID_usuario]
+      );
+      if (outro.length) return res.status(409).json({ error: "Esse nome de usuário já está em uso." });
+    }
+
+    await pool.execute(
+      `INSERT INTO PERFIL_USUARIO (ID_usuario, usuario, bio, objetivo, notificar, metaXp)
+       VALUES (?, ?, ?, ?, ?, ?)
+       ON DUPLICATE KEY UPDATE usuario = VALUES(usuario), bio = VALUES(bio),
+         objetivo = VALUES(objetivo), notificar = VALUES(notificar), metaXp = VALUES(metaXp)`,
+      [authData.usuario.ID_usuario, usuario, bio, objetivo, notificar, metaXp]
+    );
     await pool.execute(
       "UPDATE USUARIO SET nome = ? WHERE ID_usuario = ?",
       [novoNome, authData.usuario.ID_usuario]
@@ -301,6 +347,38 @@ app.post("/api/trilhas/:id/iniciar", async (req, res) => {
 });
 
 // 6. Buscar a aula/exercício atual de uma trilha (NÃO desbloqueia se estiver bloqueada)
+app.get("/api/trilhas/:id/conteudos", async (req, res) => {
+  try {
+    const authData = await getUsuarioAutenticado(req);
+    if (!authData) return res.status(401).json({ error: "Não autenticado" });
+    const uid = authData.usuario.ID_usuario;
+    const [aulas] = await pool.execute(
+      `SELECT c.ID_conteudo AS id, c.titulo, n.nome_nivel AS modulo, t.nome_trilha,
+         EXISTS(SELECT 1 FROM EXERCICIO e JOIN TENTATIVA x ON x.ID_exercicio = e.ID_exercicio
+                WHERE e.ID_conteudo = c.ID_conteudo AND x.ID_usuario = ? AND x.acerto = 1) AS feita
+       FROM CONTEUDO c
+       JOIN TRILHA t ON t.ID_trilha = c.ID_trilha
+       JOIN NIVEL n ON n.ID_nivel = c.ID_nivel
+       WHERE c.ID_trilha = ? ORDER BY c.ID_nivel, c.ordem`,
+      [uid, req.params.id]
+    );
+    if (!aulas.length) return res.status(404).json({ error: "Trilha sem conteúdo." });
+    const [matricula] = await pool.execute(
+      "SELECT 1 FROM USUARIO_TRILHA WHERE ID_usuario = ? AND ID_trilha = ?",
+      [uid, req.params.id]
+    );
+    return res.json({
+      titulo: aulas[0].nome_trilha,
+      liberada: matricula.length > 0,
+      aulas: aulas.map((a) => ({ ...a, feita: Boolean(a.feita) })),
+      stats: await calcularEstatisticasUsuario(uid),
+    });
+  } catch (err) {
+    console.error("Erro ao listar conteúdos:", err);
+    return res.status(500).json({ error: "Erro ao listar conteúdos" });
+  }
+});
+
 app.get("/api/trilhas/:id/aula", async (req, res) => {
   try {
     const authData = await getUsuarioAutenticado(req);

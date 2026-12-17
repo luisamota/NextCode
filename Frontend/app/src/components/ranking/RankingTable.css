@@ -19,3 +19,9 @@
 @media (max-width:820px){
   .nt-rank__head,.nt-rank__row{grid-template-columns:64px minmax(0,1fr) auto;padding-inline:12px}
 }
+.nt-rank__name{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+@media (max-width:420px){
+  .nt-rank__head,.nt-rank__row{grid-template-columns:48px minmax(0,1fr) auto;column-gap:6px;padding-inline:8px}
+  .nt-rank__player{gap:8px}
+  .nt-rank__row{font-size:.85rem}
+}

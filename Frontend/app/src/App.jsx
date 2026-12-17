@@ -6,6 +6,11 @@ import MinhaTrilha from "./Pages/Trilha/MinhaTrilha";
 import Ranking from "./Pages/Ranking/Ranking";
 import Perfil from "./Pages/Perfil/Perfil";
 import Aula from "./Pages/Aula/Aula";
+import EditarPerfil from "./Pages/Perfil/EditarPerfil";
+import DetalhesTrilha from "./Pages/Trilha/DetalhesTrilha";
+import Conquistas from "./Pages/Conquistas/Conquistas";
+import Senha from "./Pages/Auth/Senha";
+import "./responsivo.css";
 
 const ROTAS = {
   inicio: "/inicio",
@@ -23,6 +28,11 @@ function useMenu() {
 const InicioPage = () => <Inicio onNavigate={useMenu()} />;
 const RankingPage = () => <Ranking onNavigate={useMenu()} />;
 const PerfilPage = () => <Perfil onNavigate={useMenu()} />;
+
+const EditarPerfilPage = () => <EditarPerfil onNavigate={useMenu()} />;
+
+const DetalhesPage = () => <DetalhesTrilha onNavigate={useMenu()} />;
+const ConquistasPage = () => <Conquistas onNavigate={useMenu()} />;
 
 function TrilhaPage() {
   const navigate = useNavigate();
@@ -51,8 +61,14 @@ export default function App() {
         <Route path="/aula/:trilhaId" element={<AulaPage />} />
         <Route path="/ranking" element={<RankingPage />} />
         <Route path="/perfil" element={<PerfilPage />} />
-        <Route path="/conquistas" element={<Navigate to="/inicio" replace />} />
-        <Route path="*" element={<Navigate to="/login" replace />} />
+        <Route path="/perfil/editar" element={<EditarPerfilPage />} />
+        <Route path="/conquistas" element={<ConquistasPage />} />
+        <Route path="/trilha/:trilhaId" element={<DetalhesPage />} />
+        <Route path="/recuperar-senha" element={<Senha key="pedir" modo="pedir" />} />
+        <Route path="/redefinir-senha" element={<Senha key="redefinir" modo="redefinir" />} />
+        <Route path="/alterar-senha" element={<Senha key="alterar" modo="alterar" />} />
+        <Route path="/" element={<Navigate to="/inicio" replace />} />
+        <Route path="*" element={<Navigate to="/inicio" replace />} />
       </Routes>
     </BrowserRouter>
   );

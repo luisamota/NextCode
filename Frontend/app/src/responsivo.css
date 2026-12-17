@@ -1,0 +1,29 @@
+body .nt-content{min-width:0}
+body .nt-code{overflow-x:auto}
+:focus-visible{outline:2px solid #c4b5fd;outline-offset:2px}
+@media (max-width:1100px){
+  body .nt-content{display:flex;flex-direction:column;align-items:stretch}
+  body .nt-content>*{width:100%;min-width:0}
+}
+@media (max-width:820px){
+  body .nt-content{gap:16px}
+  body .nt-card{padding:16px}
+  body .nt-week__grid{grid-template-columns:auto 1fr;gap:16px}
+  body .nt-rstats{grid-template-columns:repeat(3,1fr);gap:8px}
+  body .nt-rstat{flex-direction:column;gap:6px;padding:12px 6px;text-align:center}
+  body .nt-quick{grid-template-columns:repeat(3,1fr);gap:8px}
+  body .nt-quick__btn{flex-direction:column;justify-content:center;gap:6px;padding:10px 6px;text-align:center;font-size:.8rem}
+  body .nt-quick__btn svg:last-child{display:none}
+  body .nt-progress{gap:14px;padding:16px}
+  body .nt-trail{gap:14px;padding:16px}
+  body .nt-trail__icon{width:64px;height:64px}
+  body .nt-trail__glyph{width:52px;height:52px}
+}
+@media (max-width:420px){body .nt-trail__body{flex-basis:100%}}
+@media (prefers-reduced-motion:reduce){*{transition:none!important;animation:none!important}}
+@media (max-width:820px){
+  body .nt-aula{padding:16px}
+  body .nt-aula__tip{flex-basis:100%}
+  body .nt-aula__actions .nt-btn{flex:1;padding:0 8px}
+  body .nt-aula__progress-text{flex-direction:row;flex-wrap:wrap}
+}

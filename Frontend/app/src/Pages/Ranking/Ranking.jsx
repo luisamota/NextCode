@@ -8,6 +8,7 @@ import Robot from "../../components/ui/Robot";
 import { Icon } from "../../components/ui/Icon";
 import { TrophyArt } from "../../components/ui/Illustrations";
 import { useSession } from "../../services/auth-client";
+import { teclasDasAbas } from "../../components/ui/abas";
 import "./Ranking.css";
 
 const PERIODOS = [
@@ -58,8 +59,19 @@ export default function Ranking({ onNavigate, onPeriodChange }) {
     email: usuarioBanco?.email || session.user.email,
   };
 
+  // Garante keys únicas no RankingTable mesmo se houver usuários com o mesmo nome no banco
+  const nomesVistos = new Map();
+  const jogadoresSemDuplicados = rankingReal.jogadores.map((j) => {
+    const count = nomesVistos.get(j.nome) || 0;
+    nomesVistos.set(j.nome, count + 1);
+    return {
+      ...j,
+      nome: count > 0 ? `${j.nome}${"\u200B".repeat(count)}` : j.nome,
+    };
+  });
+
   const atual = {
-    jogadores: rankingReal.jogadores,
+    jogadores: jogadoresSemDuplicados,
     voce: {
       ...rankingReal.voce,
       nome: userReal.name,
@@ -87,7 +99,7 @@ export default function Ranking({ onNavigate, onPeriodChange }) {
             art={<TrophyArt size={200} />}
           />
 
-          <div className="nt-tabs" role="tablist" aria-label="Período do ranking">
+          <div className="nt-tabs" role="tablist" onKeyDown={teclasDasAbas} aria-label="Período do ranking">
             {PERIODOS.map((p) => (
               <button
                 key={p.id}
