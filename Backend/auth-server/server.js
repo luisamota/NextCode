@@ -1,25 +1,36 @@
+// Módulos nativos do Node.js para manipulação de caminhos de arquivos (necessário em ES Modules)
 import path from "path";
 import { fileURLToPath } from "url";
+
+// Framework web, middleware de CORS e carregador de variáveis de ambiente
 import express from "express";
 import cors from "cors";
 import dotenv from "dotenv";
+
+// Adaptadores do Better Auth para integrar com o Node/Express e ler headers HTTP
 import { toNodeHandler, fromNodeHeaders } from "better-auth/node";
+
+// Instância de autenticação configurada e pool de conexões do MySQL
 import { auth, pool } from "./auth.js";
 
-// Aponta para o .env unificado na pasta pai (Backend/.env)
+// Configura __filename e __dirname manualmente (pois "type": "module" não os possui nativamente)
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
+
+// Carrega as variáveis do arquivo .env localizado na pasta pai (Backend/.env)
 dotenv.config({ path: path.resolve(__dirname, "..", ".env") });
 
+// Inicializa o servidor Express e define a porta (prioriza variáveis de ambiente ou usa 3000)
 const app = express();
 const PORT = process.env.PORT || process.env.AUTH_PORT || 3000;
 
-// Libera o localhost e também a URL do seu frontend em produção (definida no .env/Render)
+// Lista de origens permitidas no CORS (frontend local + URL de produção sem barra no final)
 const origensPermitidas = ["http://localhost:5173"];
 if (process.env.FRONTEND_URL) {
   origensPermitidas.push(process.env.FRONTEND_URL.replace(/\/$/, ""));
 }
 
+// Configura o middleware CORS para permitir requisições e cookies/credenciais das origens autorizadas
 app.use(
   cors({
     origin: origensPermitidas,
@@ -28,34 +39,44 @@ app.use(
   })
 );
 
-// Rotas do Better Auth (precisam vir antes de express.json())
+// Delega todas as rotas /api/auth/* para o Better Auth
+// IMPORTANTE: Deve ser registrado antes do express.json() para não corromper o corpo bruto da requisição
 app.all("/api/auth/*splat", toNodeHandler(auth));
 
+// Habilita o parse automático de requisições com corpo em JSON
 app.use(express.json());
 
-// Helper: busca o usuário autenticado e garante matrícula apenas nas trilhas obrigatórias
+/**
+ * Helper: Valida a sessão atual via Better Auth, sincroniza o usuário na tabela USUARIO
+ * e garante que ele esteja matriculado em todas as trilhas obrigatórias.
+ */
 async function getUsuarioAutenticado(req) {
+  // Obtém a sessão usando os headers da requisição convertidos para o formato Fetch API
   const session = await auth.api.getSession({
     headers: fromNodeHeaders(req.headers),
   });
   if (!session) return null;
 
+  // Insere o usuário na tabela de domínio caso ainda não exista (ignora se já houver duplicata de email)
   await pool.execute(
     `INSERT IGNORE INTO USUARIO (nome, email, senha, data_cadastro)
      VALUES (?, ?, 'AUTH_SESSION', NOW())`,
     [session.user.name, session.user.email]
   );
 
+  // Busca o registro completo do usuário no banco da aplicação
   const [users] = await pool.execute(
     "SELECT ID_usuario, nome, email, data_cadastro FROM USUARIO WHERE email = ? LIMIT 1",
     [session.user.email]
   );
   const usuario = users[0];
 
+  // Busca todas as trilhas marcadas como obrigatórias
   const [obrigatorias] = await pool.execute(
     "SELECT ID_trilha FROM TRILHA WHERE obrigatoria = 1"
   );
 
+  // Matricula o usuário automaticamente nas trilhas obrigatórias (se ainda não estiver)
   for (const t of obrigatorias) {
     await pool.execute(
       `INSERT IGNORE INTO USUARIO_TRILHA (ID_usuario, ID_trilha, data_inicio, status)
@@ -67,8 +88,12 @@ async function getUsuarioAutenticado(req) {
   return { session: session.user, usuario };
 }
 
-// Helper: calcula XP, taxa de acerto, conquistas, sequência e vidas reais da tabela TENTATIVA
+/**
+ * Helper: Calcula estatísticas gamificadas do usuário (XP, taxa de acerto, conquistas,
+ * sequência de dias e vidas restantes do dia) com base no histórico da tabela TENTATIVA.
+ */
 async function calcularEstatisticasUsuario(usuarioId) {
+  // Agrega em uma única query todas as métricas de desempenho do usuário
   const [tentativasRows] = await pool.execute(
     `SELECT 
        COUNT(*) AS totalTentativas,
@@ -88,14 +113,19 @@ async function calcularEstatisticasUsuario(usuarioId) {
   const exerciciosConcluidos = Number(statsRow.exerciciosUnicosConcluidos || 0);
   const diasAtivos = Number(statsRow.diasAtivos || 0);
 
+  // Cálculo de XP: 50 XP por exercício único concluído + 10 XP por acerto extra (revisão)
   const xp = exerciciosConcluidos * 50 + Math.max(0, totalAcertos - exerciciosConcluidos) * 10;
+  // Taxa de acerto em porcentagem (padrão 100% se ainda não houve tentativas)
   const taxaAcerto = totalTentativas > 0 ? Math.round((totalAcertos / totalTentativas) * 100) : 100;
+  // Conquistas limitadas a no máximo 12 (1 inicial + 1 por exercício concluído)
   const conquistas = Math.min(12, 1 + Math.floor(exerciciosConcluidos / 1));
+  // Sequência de dias ativos (mínimo de 1)
   const sequencia = Math.max(1, diasAtivos);
 
-  // Desconta 1 vida a cada tentativa enviada hoje (acertando ou errando), mínimo 0
+  // Limite diário de 25 vidas: desconta 1 a cada tentativa enviada hoje (acertando ou errando)
   const vidas = Math.max(0, 25 - tentativasHoje);
 
+  // Conta quantas trilhas o usuário já iniciou/possui matrícula
   const [trilhasRows] = await pool.execute(
     "SELECT COUNT(*) AS qtd FROM USUARIO_TRILHA WHERE ID_usuario = ?",
     [usuarioId]
@@ -112,15 +142,21 @@ async function calcularEstatisticasUsuario(usuarioId) {
   };
 }
 
-// 1. Dados do usuário logado + estatísticas reais
+/**
+ * Helper: Busca os dados complementares do perfil (arroba, bio, objetivo, preferências).
+ */
 async function buscarPerfil(id) {
   const [rows] = await pool.execute(
     "SELECT usuario, bio, objetivo, notificar, metaXp FROM PERFIL_USUARIO WHERE ID_usuario = ?",
     [id]
   );
+  // Converte o campo tinyint (0/1) do MySQL para boolean
   return rows[0] ? { ...rows[0], notificar: Boolean(rows[0].notificar) } : {};
 }
 
+// ============================================================================
+// 1. GET /api/usuario/me - Retorna sessão, dados do banco, perfil e estatísticas
+// ============================================================================
 app.get("/api/usuario/me", async (req, res) => {
   try {
     const authData = await getUsuarioAutenticado(req);
@@ -139,22 +175,27 @@ app.get("/api/usuario/me", async (req, res) => {
   }
 });
 
-// 2. Atualizar nome do usuário no perfil
+// ============================================================================
+// 2. PUT /api/usuario/perfil - Atualiza nome e preferências de perfil do usuário
+// ============================================================================
 app.put("/api/usuario/perfil", async (req, res) => {
   try {
     const authData = await getUsuarioAutenticado(req);
     if (!authData) return res.status(401).json({ error: "Não autenticado" });
 
+    // Validação do nome de exibição
     const novoNome = (req.body?.nome || "").trim();
     if (!novoNome || novoNome.length < 2) {
       return res.status(400).json({ error: "Informe um nome válido." });
     }
 
+    // Normalização e validação dos campos de perfil estendido
     const usuario = String(req.body.usuario || "").trim().replace(/^@/, "") || null;
     const bio = String(req.body.bio || "").trim();
     const objetivo = req.body.objetivo || "web";
     const metaXp = Number(req.body.metaXp || 30);
     const notificar = req.body.notificar === false ? 0 : 1;
+
     if (
       (usuario && !/^[\w.]{3,30}$/.test(usuario)) || bio.length > 160 ||
       !["web", "python", "dados"].includes(objetivo) || ![10, 30, 50].includes(metaXp)
@@ -162,6 +203,7 @@ app.put("/api/usuario/perfil", async (req, res) => {
       return res.status(400).json({ error: "Confira o nome de usuário (3 a 30 letras, números, _ ou .) e a bio (até 160)." });
     }
 
+    // Verifica se o @usuario escolhido já pertence a outra conta
     if (usuario) {
       const [outro] = await pool.execute(
         "SELECT 1 FROM PERFIL_USUARIO WHERE usuario = ? AND ID_usuario <> ?",
@@ -170,6 +212,7 @@ app.put("/api/usuario/perfil", async (req, res) => {
       if (outro.length) return res.status(409).json({ error: "Esse nome de usuário já está em uso." });
     }
 
+    // Insere ou atualiza (UPSERT) as configurações na tabela PERFIL_USUARIO
     await pool.execute(
       `INSERT INTO PERFIL_USUARIO (ID_usuario, usuario, bio, objetivo, notificar, metaXp)
        VALUES (?, ?, ?, ?, ?, ?)
@@ -177,6 +220,8 @@ app.put("/api/usuario/perfil", async (req, res) => {
          objetivo = VALUES(objetivo), notificar = VALUES(notificar), metaXp = VALUES(metaXp)`,
       [authData.usuario.ID_usuario, usuario, bio, objetivo, notificar, metaXp]
     );
+
+    // Atualiza o nome principal na tabela USUARIO
     await pool.execute(
       "UPDATE USUARIO SET nome = ? WHERE ID_usuario = ?",
       [novoNome, authData.usuario.ID_usuario]
@@ -189,7 +234,9 @@ app.put("/api/usuario/perfil", async (req, res) => {
   }
 });
 
-// 3. Dashboard / Ranking real do banco
+// ============================================================================
+// 3. GET /api/dashboard - Retorna estatísticas, progresso médio e ranking geral
+// ============================================================================
 app.get("/api/dashboard", async (req, res) => {
   try {
     const authData = await getUsuarioAutenticado(req);
@@ -198,6 +245,7 @@ app.get("/api/dashboard", async (req, res) => {
     const usuarioId = authData.usuario.ID_usuario;
     const stats = await calcularEstatisticasUsuario(usuarioId);
 
+    // Calcula o ranking de todos os usuários ordenado por XP decrescente
     const [rankingRows] = await pool.execute(`
       SELECT 
         u.ID_usuario,
@@ -209,6 +257,7 @@ app.get("/api/dashboard", async (req, res) => {
       ORDER BY xp DESC, u.ID_usuario ASC
     `);
 
+    // Formata o Top 7 atribuindo uma paleta de cores fixa para os avatares
     const cores = ["#7c3aed", "#14a39a", "#2f7be0", "#f0a23a", "#a24be0"];
     const jogadores = rankingRows.slice(0, 7).map((r, idx) => ({
       nome: r.nome,
@@ -216,6 +265,7 @@ app.get("/api/dashboard", async (req, res) => {
       cor: cores[idx % cores.length],
     }));
 
+    // Localiza a posição exata do usuário logado no ranking
     const idxVoce = rankingRows.findIndex((r) => r.ID_usuario === usuarioId);
     const voce = {
       nome: authData.usuario.nome,
@@ -223,6 +273,7 @@ app.get("/api/dashboard", async (req, res) => {
       xp: stats.xp,
     };
 
+    // Calcula a média geral de conclusão entre todas as trilhas do usuário
     const [progRows] = await pool.execute(
       `SELECT COALESCE(AVG(p.percentual_conclusao), 0) AS media
        FROM PROGRESSO p
@@ -243,7 +294,9 @@ app.get("/api/dashboard", async (req, res) => {
   }
 });
 
-// 4. Listar todas as trilhas + status e progresso real do aluno
+// ============================================================================
+// 4. GET /api/trilhas - Lista todas as trilhas com status e progresso do aluno
+// ============================================================================
 app.get("/api/trilhas", async (req, res) => {
   try {
     const authData = await getUsuarioAutenticado(req);
@@ -251,6 +304,7 @@ app.get("/api/trilhas", async (req, res) => {
 
     const usuarioId = authData.usuario.ID_usuario;
 
+    // Busca trilhas, tecnologia associada, matrícula e contagem de aulas totais vs. concluídas
     const [rows] = await pool.execute(
       `SELECT 
          t.ID_trilha,
@@ -275,6 +329,7 @@ app.get("/api/trilhas", async (req, res) => {
       [usuarioId, usuarioId]
     );
 
+    // Mapeia o nome da tecnologia para o identificador de ícone do frontend
     const mapaIcones = {
       "Lógica de Programação": "code",
       Python: "python",
@@ -287,6 +342,7 @@ app.get("/api/trilhas", async (req, res) => {
       const feitos = Number(r.conteudos_feitos || 0);
       const progresso = total > 0 ? Math.min(100, Math.round((feitos / total) * 100)) : 0;
 
+      // Define o status exibido no card da trilha
       let status = "bloqueada";
       if (r.ID_usuario_trilha) {
         status = progresso >= 100 ? "concluida" : "andamento";
@@ -311,7 +367,9 @@ app.get("/api/trilhas", async (req, res) => {
   }
 });
 
-// 5. Desbloquear / iniciar uma trilha manualmente (caso necessário)
+// ============================================================================
+// 5. POST /api/trilhas/:id/iniciar - Matricula e inicializa o progresso da trilha
+// ============================================================================
 app.post("/api/trilhas/:id/iniciar", async (req, res) => {
   try {
     const authData = await getUsuarioAutenticado(req);
@@ -320,6 +378,7 @@ app.post("/api/trilhas/:id/iniciar", async (req, res) => {
     const trilhaId = Number(req.params.id);
     const usuarioId = authData.usuario.ID_usuario;
 
+    // Cria a matrícula na trilha caso não exista
     await pool.execute(
       `INSERT IGNORE INTO USUARIO_TRILHA (ID_usuario, ID_trilha, data_inicio, status)
        VALUES (?, ?, NOW(), 'andamento')`,
@@ -331,6 +390,7 @@ app.post("/api/trilhas/:id/iniciar", async (req, res) => {
       [usuarioId, trilhaId]
     );
 
+    // Inicializa o registro de progresso no nível 1 com 0%
     if (utRows[0]) {
       await pool.execute(
         `INSERT IGNORE INTO PROGRESSO (ID_usuario_trilha, ID_nivel, conteudos_concluidos, exercicios_concluidos, percentual_conclusao, data_atualizacao)
@@ -346,12 +406,16 @@ app.post("/api/trilhas/:id/iniciar", async (req, res) => {
   }
 });
 
-// 6. Buscar a aula/exercício atual de uma trilha (NÃO desbloqueia se estiver bloqueada)
+// ============================================================================
+// 6. GET /api/trilhas/:id/conteudos - Lista o sumário de aulas de uma trilha
+// ============================================================================
 app.get("/api/trilhas/:id/conteudos", async (req, res) => {
   try {
     const authData = await getUsuarioAutenticado(req);
     if (!authData) return res.status(401).json({ error: "Não autenticado" });
     const uid = authData.usuario.ID_usuario;
+
+    // Busca aulas ordenadas por nível e ordem, indicando se já foram concluídas pelo aluno
     const [aulas] = await pool.execute(
       `SELECT c.ID_conteudo AS id, c.titulo, n.nome_nivel AS modulo, t.nome_trilha,
          EXISTS(SELECT 1 FROM EXERCICIO e JOIN TENTATIVA x ON x.ID_exercicio = e.ID_exercicio
@@ -363,10 +427,13 @@ app.get("/api/trilhas/:id/conteudos", async (req, res) => {
       [uid, req.params.id]
     );
     if (!aulas.length) return res.status(404).json({ error: "Trilha sem conteúdo." });
+
+    // Verifica se o usuário já tem acesso (matrícula) a essa trilha
     const [matricula] = await pool.execute(
       "SELECT 1 FROM USUARIO_TRILHA WHERE ID_usuario = ? AND ID_trilha = ?",
       [uid, req.params.id]
     );
+
     return res.json({
       titulo: aulas[0].nome_trilha,
       liberada: matricula.length > 0,
@@ -379,6 +446,9 @@ app.get("/api/trilhas/:id/conteudos", async (req, res) => {
   }
 });
 
+// ============================================================================
+// 7. GET /api/trilhas/:id/aula - Retorna a próxima aula/exercício pendente
+// ============================================================================
 app.get("/api/trilhas/:id/aula", async (req, res) => {
   try {
     const authData = await getUsuarioAutenticado(req);
@@ -387,6 +457,7 @@ app.get("/api/trilhas/:id/aula", async (req, res) => {
     const trilhaId = Number(req.params.id);
     const usuarioId = authData.usuario.ID_usuario;
 
+    // Bloqueia o acesso caso o usuário não esteja matriculado na trilha
     const [matricula] = await pool.execute(
       "SELECT ID_usuario_trilha, status FROM USUARIO_TRILHA WHERE ID_usuario = ? AND ID_trilha = ? LIMIT 1",
       [usuarioId, trilhaId]
@@ -399,6 +470,7 @@ app.get("/api/trilhas/:id/aula", async (req, res) => {
       });
     }
 
+    // Busca todos os conteúdos e exercícios da trilha e checa quais já foram acertados
     const [conteudos] = await pool.execute(
       `SELECT 
          c.ID_conteudo, c.ID_trilha, c.ID_nivel, c.titulo, c.tipo_conteudo, c.ordem,
@@ -420,10 +492,12 @@ app.get("/api/trilhas/:id/aula", async (req, res) => {
       return res.status(404).json({ error: "Nenhum conteúdo cadastrado nesta trilha ainda." });
     }
 
+    // Seleciona o primeiro conteúdo ainda não acertado; se todos foram feitos, retorna o último
     const total = conteudos.length;
     const concluidos = conteudos.filter((c) => Number(c.ja_acertou) > 0).length;
     const atual = conteudos.find((c) => Number(c.ja_acertou) === 0) || conteudos[total - 1];
 
+    // Faz o parse do enunciado em JSON; se for texto simples, usa um objeto padrão de fallback
     let dadosExercicio = {};
     try {
       dadosExercicio = JSON.parse(atual.enunciado || "{}");
@@ -465,7 +539,10 @@ app.get("/api/trilhas/:id/aula", async (req, res) => {
   }
 });
 
-// 7. Verificar resposta -> grava TENTATIVA, desconta 1 vida (acertando ou errando), atualiza PROGRESSO e libera próxima trilha
+// ============================================================================
+// 8. POST /api/exercicios/:id/responder - Valida resposta, registra tentativa,
+//    desconta vida, atualiza progresso e desbloqueia a próxima trilha ao concluir
+// ============================================================================
 app.post("/api/exercicios/:id/responder", async (req, res) => {
   try {
     const authData = await getUsuarioAutenticado(req);
@@ -476,6 +553,7 @@ app.post("/api/exercicios/:id/responder", async (req, res) => {
     const { respostas = [], modo = "check" } = req.body;
     const respostaUsuario = (respostas[0] || "").trim();
 
+    // No modo de verificação ("check"), impede envio se o usuário estiver sem vidas hoje
     const statsAtuais = await calcularEstatisticasUsuario(usuarioId);
     if (modo === "check" && statsAtuais.vidas <= 0) {
       return res.json({
@@ -485,6 +563,7 @@ app.post("/api/exercicios/:id/responder", async (req, res) => {
       });
     }
 
+    // Busca os dados do exercício e sua vinculação com conteúdo/trilha/nível
     const [exRows] = await pool.execute(
       `SELECT e.ID_exercicio, e.enunciado, e.dificuldade, c.ID_conteudo, c.ID_trilha, c.ID_nivel
        FROM EXERCICIO e
@@ -505,10 +584,12 @@ app.post("/api/exercicios/:id/responder", async (req, res) => {
       dadosEx = {};
     }
 
+    // Normaliza removendo espaços e ignorando maiúsculas/minúsculas para comparar com a resposta esperada
     const esperada = (dadosEx.respostaEsperada || "").replace(/\s/g, "").toLowerCase();
     const enviadaNormalizada = respostaUsuario.replace(/\s/g, "").toLowerCase();
     const correto = esperada ? enviadaNormalizada === esperada : respostaUsuario.length > 0;
 
+    // Modo "run": apenas simula a execução/saída sem gravar tentativa nem gastar vidas
     if (modo === "run") {
       return res.json({
         saida: correto
@@ -518,6 +599,7 @@ app.post("/api/exercicios/:id/responder", async (req, res) => {
       });
     }
 
+    // Registra a tentativa no banco (o que automaticamente consome 1 vida no cálculo diário)
     await pool.execute(
       `INSERT INTO TENTATIVA (ID_usuario, ID_exercicio, resposta, acerto, data_tentativa)
        VALUES (?, ?, ?, ?, NOW())`,
@@ -527,6 +609,7 @@ app.post("/api/exercicios/:id/responder", async (req, res) => {
     let trilhaConcluidaAgora = false;
     let proximaTrilhaNome = null;
 
+    // Se o usuário acertou, recalcula o progresso do nível e verifica conclusão da trilha
     if (correto) {
       const [utRows] = await pool.execute(
         "SELECT ID_usuario_trilha FROM USUARIO_TRILHA WHERE ID_usuario = ? AND ID_trilha = ? LIMIT 1",
@@ -535,6 +618,7 @@ app.post("/api/exercicios/:id/responder", async (req, res) => {
       const usuarioTrilhaId = utRows[0]?.ID_usuario_trilha;
 
       if (usuarioTrilhaId) {
+        // Conta conteúdos totais vs. concluídos no nível atual
         const [contagemRows] = await pool.execute(
           `SELECT 
              (SELECT COUNT(*) FROM CONTEUDO WHERE ID_trilha = ? AND ID_nivel = ?) AS totalNivel,
@@ -552,6 +636,7 @@ app.post("/api/exercicios/:id/responder", async (req, res) => {
         const concluidosNivel = Number(contagemRows[0]?.concluidosNivel || 1);
         const percentual = Math.min(100, Number(((concluidosNivel / totalNivel) * 100).toFixed(2)));
 
+        // Atualiza (ou insere) o progresso do nível na tabela PROGRESSO
         await pool.execute(
           `INSERT INTO PROGRESSO (ID_usuario_trilha, ID_nivel, conteudos_concluidos, exercicios_concluidos, percentual_conclusao, data_atualizacao)
            VALUES (?, ?, ?, ?, ?, NOW())
@@ -563,6 +648,7 @@ app.post("/api/exercicios/:id/responder", async (req, res) => {
           [usuarioTrilhaId, ex.ID_nivel, concluidosNivel, concluidosNivel, percentual]
         );
 
+        // Verifica se todos os conteúdos da trilha inteira foram concluídos
         const [trilhaTotalRows] = await pool.execute(
           `SELECT 
              (SELECT COUNT(*) FROM CONTEUDO WHERE ID_trilha = ?) AS totalTrilha,
@@ -577,13 +663,14 @@ app.post("/api/exercicios/:id/responder", async (req, res) => {
         );
 
         if (Number(trilhaTotalRows[0]?.concluidosTrilha) >= Number(trilhaTotalRows[0]?.totalTrilha)) {
+          // Marca a trilha atual como concluída
           await pool.execute(
             "UPDATE USUARIO_TRILHA SET status = 'concluida' WHERE ID_usuario_trilha = ?",
             [usuarioTrilhaId]
           );
           trilhaConcluidaAgora = true;
 
-          // Libera automaticamente a próxima trilha na ordem
+          // Busca a próxima trilha na ordem de ID e a desbloqueia automaticamente
           const [proxRows] = await pool.execute(
             "SELECT ID_trilha, nome_trilha FROM TRILHA WHERE ID_trilha > ? ORDER BY ID_trilha ASC LIMIT 1",
             [ex.ID_trilha]
@@ -616,6 +703,7 @@ app.post("/api/exercicios/:id/responder", async (req, res) => {
       }
     }
 
+    // Recalcula as estatísticas para devolver o número atualizado de vidas
     const statsAtualizadas = await calcularEstatisticasUsuario(usuarioId);
     const xpGanho = ex.dificuldade === "dificil" ? 100 : ex.dificuldade === "medio" ? 75 : 50;
 
@@ -635,6 +723,7 @@ app.post("/api/exercicios/:id/responder", async (req, res) => {
   }
 });
 
+// Inicializa o servidor HTTP na porta configurada
 app.listen(PORT, () => {
   console.log(`Servidor Auth & API NextCode rodando em http://localhost:${PORT}`);
 });

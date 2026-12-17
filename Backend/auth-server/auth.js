@@ -47,7 +47,7 @@ export const auth = betterAuth({
 
           await pool.execute(
             `INSERT IGNORE INTO USUARIO (nome, email, senha, data_cadastro)
-             VALUES (?, ?, ?, NOW())`,
+              VALUES (?, ?, ?, NOW())`,
             [user.name, user.email, senhaCriptografada]
           );
         },
