@@ -13,7 +13,7 @@ load_dotenv(dotenv_path=env_path)
 app = Flask(__name__)
 
 # Libera o localhost e também a URL do seu frontend em produção (definida no .env/Render)
-origens_permitidas = ["http://localhost:5173"]
+origens_permitidas = ["http://localhost:5173", "https://nextcode-2.onrender.com"]
 frontend_url = os.getenv("FRONTEND_URL")
 if frontend_url:
     origens_permitidas.append(frontend_url.rstrip("/"))
